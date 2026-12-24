@@ -40,7 +40,7 @@ for (const n of [{ x: 0.8, y: 0.6, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0.6, y: -0
     o.pos = { x: 0, z: 0 }; o.posY = c.posY + 2 * R * n.y;
     c.vel = { x: 2 * n.x, z: 2 * n.z }; c.velY = 2 * n.y;
     const e = w.params.restitutionBall, before = w.totalEnergy();
-    w.resolveContactCluster([{ a: c, b: o }], [c, o], 0);
+    w.resolvePair(c, o);
     const va = 2 * (c.mass - e * o.mass) / (c.mass + o.mass), vb = 2 * (1 + e) * c.mass / (c.mass + o.mass);
     for (const [axis, ca, ob] of [['x', c.vel.x, o.vel.x], ['y', c.velY, o.velY], ['z', c.vel.z, o.vel.z]]) {
       near(ca, va * n[axis], 1e-9, `spatial cue ${axis}`);
@@ -68,7 +68,7 @@ for (const sign of [-1, 1]) {
   o.pos = { x: 0, z: 0 }; o.posY = c.posY + 2 * R * n.y;
   c.vel.x = 2; c.omega = { x: 15 * sign, y: -40 * sign, z: -50 };
   const before = momentum(w.balls), energy = w.totalEnergy();
-  w.resolveContactCluster([{ a: c, b: o }], [c, o], 0);
+  w.resolvePair(c, o);
   const after = momentum(w.balls);
   for (const part of ['p', 'l']) for (const axis of ['x', 'y', 'z']) near(after[part][axis], before[part][axis], 1e-10, `conserved ${part}/${axis}`);
   assert.ok(w.totalEnergy() < energy);
@@ -82,7 +82,7 @@ for (const sign of [-1, 1]) {
   if (c.posY < 0) c.pocketFall = 'test-lip';
   o.pos = { x: 0, z: 0 }; c.vel.x = 2;
   const before = w.totalEnergy();
-  w.resolveContactCluster([{ a: c, b: o }], [c, o], 0);
+  w.resolvePair(c, o);
   assert.ok(o.velY >= -1e-9, 'slate failed to support the lower ball');
   if (sign > 0) assert.ok(o.velY > 0.1, 'slate pulled the lifted ball down');
   assert.ok(w.totalEnergy() <= before + 1e-9, 'slate/ball impulses created energy');
@@ -108,7 +108,7 @@ for (const sign of [-1, 1]) {
     const correction = closing + 0.1 + 4 * random();
     a.vel.x += n.x * correction; a.velY += n.y * correction; a.vel.z += n.z * correction;
     const energy = w.totalEnergy(), before = momentum(w.balls);
-    w.resolveContactCluster([{ a, b }], [a, b], 0);
+    w.resolvePair(a, b);
     assert.ok(w.totalEnergy() <= energy + 1e-9, `spatial case ${i}: energy creation / nonfinite state`);
     if (b.posY === 0) assert.ok(b.velY >= -1e-9, `spatial case ${i}: slate penetration`);
     else {
@@ -156,7 +156,7 @@ for (const angle of [0, 0.7, 2.1, Math.PI]) for (const vertical of [-0.49, -0.29
   const slate = w.params.muSlide * load;
   const expectedV = 1 + (-fn * cos - ff * sin + slate) / c.mass * dt;
   const expectedW = -80 + R * (ff + slate) / c.inertia * dt;
-  w.beginRailContact(c, { nx: -1, nz: 0, id: 'right', depth }, 1);
+  w.beginRailContact(c, [{ nx: -1, nz: 0, id: 'right', depth }]);
   w.integrateRailContact(c, dt, dt);
   near(c.vel.x, expectedV, 1e-10, 'raised nose horizontal force');
   near(c.omega.z, expectedW, 1e-9, 'raised nose friction torque');

@@ -26,6 +26,7 @@
       cushionTopHeight: 0.042,
       clothNap: { x: 1, z: 0 },
       clothNapStrength: 0.035,
+      clothNapDrift: 0.010,
       cueStart: -0.635,
       rackApex: 0.635,
       style: 'chinese',
@@ -82,6 +83,11 @@
       cushionTopHeight: 0.040,
       clothNap: { x: 1, z: 0 },
       clothNapStrength: 0.028,
+      // Sideways pull of the nap as a share of the rolling resistance: about
+      // 1 cm on a metre rolled dead weight across the table.  Players' lore
+      // fixes the direction (toward the black end); no one has published the
+      // size, so it is set to the small value a tournament cloth shows.
+      clothNapDrift: 0.011,
       // WPBSA: baulk line 737 mm from the bottom cushion face, D of radius
       // 292 mm, black spot 324 mm from the top cushion face.
       baulkFromCushion: 0.737,

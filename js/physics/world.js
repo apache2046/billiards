@@ -4,9 +4,11 @@
   const { V2, Quat, clamp } = global.BilliardsMath;
   const Physics = global.BilliardsPhysics;
   const {
-    G, POCKET_STEP, POOL_PARAMS, CHINESE_PARAMS, SNOOKER_PARAMS, CUE_SPECS, TIP_PRESETS, SLATE_RESTITUTION,
+    G, POCKET_STEP, POOL_PARAMS, CHINESE_PARAMS, SNOOKER_PARAMS, CUE_SPECS, TIP_PRESETS,
     configureTable, copyTable, snookerSpots, rackPool, rackSnooker, cloneBall, restingBall,
   } = Physics;
+
+  const copyContacts = (contacts) => new Map([...contacts].map(([key, contact]) => [key, { ...contact }]));
 
   class PhysicsWorld {
     constructor(mode = 'chineseEight', options = {}) {
@@ -18,6 +20,8 @@
       this.shotTime = 0;
       this.inShot = false;
       this.collisionCooldown = new Map();
+      // Ball contacts still compressed between two steps (ball-cluster.js).
+      this.softContacts = new Map();
       this.lastCueMetrics = null;
       this.lastCushionEvent = null;
       // The rack's small disorder is seeded: the default seed keeps tests and
@@ -41,6 +45,7 @@
       this.lastCueMetrics = null;
       this.lastCushionEvent = null;
       this.collisionCooldown.clear();
+      this.softContacts.clear();
     }
 
     reset(mode = this.mode, rackSeed = this.rackSeed) {
@@ -87,7 +92,7 @@
     activeBalls() { return this.balls.filter((b) => !b.pocketed); }
 
     isMoving() {
-      return this.balls.some((b) => b.pocketed ? Boolean(b.sinkTarget && b.sinkDepth < 0.22) : (
+      return this.softContacts.size > 0 || this.balls.some((b) => b.pocketed ? Boolean(b.sinkTarget && b.sinkDepth < 0.22) : (
         b.railContact != null || b.pocketFall != null
         || Math.hypot(b.vel.x, b.vel.z) > 0.005
         || Math.hypot(b.omega.x, b.omega.y, b.omega.z) > 0.85
@@ -95,113 +100,37 @@
       ));
     }
 
+    // One step of the whole world.  Balls inside a running collision are
+    // integrated first, on their own fine grid; the others move freely; then
+    // new contacts are found and resolved at their true moment of touch.
     step(dt) {
       if (!(dt > 0)) return;
       // The shelf and boot meet over millimetres. Refine the whole world
       // together near a live mouth contact so collisions keep their order
       // and normal playback agrees with deeply slowed playback.
-      if (dt > POCKET_STEP * (1 + 1e-8)) {
-        const nearPocket = this.balls.some((ball) => {
-          if (ball.pocketed) return ball.sinkTarget && ball.sinkDepth < 0.06;
-          if (ball.pocketFall) return true;
-          const speed = Math.hypot(ball.vel.x, ball.vel.z);
-          if (speed < 0.005 && !ball.velY) return false;
-          const guard = this.table.pocketGuard + ball.radius + speed * dt;
-          if (Math.abs(ball.pos.x) < this.table.width / 2 - guard && Math.abs(ball.pos.z) < this.table.height / 2 - guard) return false;
-          return this.table.pockets.some((pocket) => Math.hypot(ball.pos.x - pocket.x, ball.pos.z - pocket.z)
-            < Math.max(pocket.radiusAlong, pocket.radiusAcross) + ball.radius + speed * dt);
-        });
-        if (nearPocket) {
-          const count = Math.ceil(dt / POCKET_STEP);
-          for (let i = 0; i < count; i += 1) this.step(dt / count);
-          return;
-        }
+      if (dt > POCKET_STEP * (1 + 1e-8) && this.balls.some((ball) => this.nearPocket(ball, dt))) {
+        const count = Math.ceil(dt / POCKET_STEP);
+        for (let i = 0; i < count; i += 1) this.step(dt / count);
+        return;
       }
       this.time += dt;
       if (this.inShot) this.shotTime += dt;
 
+      this.continueClusters(dt);
       for (const ball of this.balls) {
-        if (ball.pocketed) {
-          ball.sinkTime += dt;
-          if (ball.sinkTarget && ball.sinkDepth < 0.22) {
-            ball.posY += ball.velY * dt - 0.5 * G * dt * dt;
-            ball.velY -= G * dt;
-            ball.pos.x += ball.vel.x * dt;
-            ball.pos.z += ball.vel.z * dt;
-            const pocket = this.table.pockets.find((p) => p.id === ball.pocketId);
-            if (pocket) this.resolvePocketLiner(ball, pocket);
-            const damping = Math.exp(-1.8 * dt);
-            ball.vel.x *= damping; ball.vel.z *= damping;
-            Quat.integrate(ball.rotation, ball.omega, dt);
-            ball.omega.x *= damping; ball.omega.y *= damping; ball.omega.z *= damping;
-            ball.sinkDepth = Math.min(0.22, -ball.posY);
-            if (ball.sinkDepth >= 0.22) {
-              ball.posY = -0.22;
-              ball.vel = { x: 0, z: 0 }; ball.velY = 0;
-            }
-          }
-          continue;
-        }
-        // Airborne balls (jump/massé) keep their spin frozen and feel only
-        // gravity; the cloth solver takes over again on landing, after a
-        // single friction kick from the touchdown impulse.
-        if (ball.pocketFall) {
-          ball.posY += ball.velY * dt - 0.5 * G * dt * dt;
-          ball.velY -= G * dt;
-          ball.state = 'falling';
-        } else if (ball.posY > 1e-6 || ball.velY > 1e-6) {
-          ball.posY += ball.velY * dt - 0.5 * G * dt * dt;
-          ball.velY -= G * dt;
-          if (ball.posY <= 0) {
-            ball.posY = 0;
-            this.landBall(ball);
-            ball.velY = -ball.velY * SLATE_RESTITUTION;
-            if (ball.velY < 0.30) ball.velY = 0;
-            ball.state = ball.velY > 0 ? 'airborne' : 'sliding';
-          } else {
-            ball.state = 'airborne';
-          }
-        } else if (!ball.railContact && !restingBall(ball)) {
-          // While a cushion episode owns the ball its bottom patch is loaded
-          // far beyond mg and lives inside the episode integrator; running
-          // the unloaded cloth solver concurrently would perturb the slip
-          // state once per step and make the outcome depend on step size.
-          this.evolveBall(ball, dt);
-        }
-        if (!ball.railContact) {
-          ball.pos.x += ball.vel.x * dt;
-          ball.pos.z += ball.vel.z * dt;
-        }
-        // A still ball keeps its orientation bit for bit: renormalising an
-        // unchanged quaternion jitters its last digits, which made every idle
-        // frame look new to the renderer's frame cache.
-        if (ball.omega.x || ball.omega.y || ball.omega.z) Quat.integrate(ball.rotation, ball.omega, dt);
+        if (ball.pocketed) this.sinkBall(ball, dt);
+        else if (ball.clusterStamp !== this.time) this.moveFreely(ball, dt);
       }
-
-      // Two sequential impulse passes make clustered racks stable at the fixed rate.
+      // A second pass catches a ball that a first impulse sent into another
+      // ball or a cushion within the same step.
+      const near = this.nearPairs(dt);
       for (let pass = 0; pass < 2; pass += 1) {
-        this.resolveBallPairs(dt);
-        for (const ball of this.balls) {
-          if (!ball.pocketed) this.resolveCushions(ball, dt);
-        }
+        this.resolveBallPairs(dt, near);
+        for (const ball of this.balls) if (!ball.pocketed) this.resolveCushions(ball, dt);
       }
-
       for (const ball of this.balls) if (!ball.pocketed) {
         this.checkPocket(ball);
-        if (ball.frozenRails) {
-          // More than 3 mm off a cushion is leaving it.
-          const still = this.railsTouching(ball, 0.003);
-          ball.frozenRails = ball.frozenRails.filter((id) => still.includes(id));
-          if (!ball.frozenRails.length) ball.frozenRails = null;
-        }
-        // Observe real separation between consecutive contacts. A spin ratio
-        // alone is not evidence of rail absorption or a return to the rail.
-        if (ball.railTravel && !ball.railContact && !ball.pocketed) {
-          const travel = ball.railTravel;
-          const distance = (ball.pos.x - travel.x) * travel.nx + (ball.pos.z - travel.z) * travel.nz;
-          travel.maxDistance = Math.max(travel.maxDistance, distance);
-          if (distance > 0.003 && ball.vel.x * travel.nx + ball.vel.z * travel.nz < -0.005) travel.reversed = true;
-        }
+        this.observeRails(ball);
       }
       if (this.inShot && !this.isMoving()) {
         this.inShot = false;
@@ -209,10 +138,60 @@
       }
     }
 
+    // Free motion over dt.  Positions take the mean of the old and new
+    // velocity, exact for constant sliding or rolling friction, so a shot
+    // ends in the same place whether it is stepped at 1 ms or at 10 µs.
+    moveFreely(ball, dt) {
+      const vx = ball.vel.x, vz = ball.vel.z;
+      ball.free = dt;
+      // Any height or vertical speed at all is flight: a ball caught a
+      // fraction of a micrometre above the slate on its way down must still
+      // land, or its fall would be frozen in and the shot never settle.
+      if (ball.pocketFall || ball.posY > 0 || Math.abs(ball.velY) > 1e-9) {
+        // In the air spin is frozen and only gravity acts; touching down
+        // brings one friction kick and hands the ball back to the cloth.
+        ball.posY += ball.velY * dt - 0.5 * G * dt * dt;
+        ball.velY -= G * dt;
+        ball.state = ball.pocketFall ? 'falling' : 'airborne';
+        if (!ball.pocketFall && ball.posY <= 0) this.touchDown(ball);
+      } else if (!ball.railContact && !restingBall(ball)) {
+        // While a cushion episode owns the ball its bottom patch is loaded
+        // far beyond mg and lives inside the episode integrator; running
+        // the unloaded cloth solver concurrently would perturb the slip
+        // state once per step and make the outcome depend on step size.
+        this.evolveBall(ball, dt);
+      }
+      if (!ball.railContact) {
+        ball.pos.x += (vx + ball.vel.x) / 2 * dt;
+        ball.pos.z += (vz + ball.vel.z) / 2 * dt;
+      }
+      // A still ball keeps its orientation bit for bit: renormalising an
+      // unchanged quaternion jitters its last digits, which made every idle
+      // frame look new to the renderer's frame cache.
+      if (ball.omega.x || ball.omega.y || ball.omega.z) Quat.integrate(ball.rotation, ball.omega, dt);
+    }
+
+    // What the shot has to remember about cushions between contacts.
+    observeRails(ball) {
+      if (ball.frozenRails) {
+        // More than 3 mm off a cushion is leaving it.
+        const still = this.railsTouching(ball, 0.003);
+        ball.frozenRails = ball.frozenRails.filter((id) => still.includes(id));
+        if (!ball.frozenRails.length) ball.frozenRails = null;
+      }
+      // Observe real separation between consecutive contacts. A spin ratio
+      // alone is not evidence of rail absorption or a return to the rail.
+      const travel = ball.railTravel;
+      if (!travel || ball.railContact || ball.pocketed) return;
+      const distance = (ball.pos.x - travel.x) * travel.nx + (ball.pos.z - travel.z) * travel.nz;
+      travel.maxDistance = Math.max(travel.maxDistance, distance);
+      if (distance > 0.003 && ball.vel.x * travel.nx + ball.vel.z * travel.nz < -0.005) travel.reversed = true;
+    }
+
+    // Kinetic plus gravitational energy, an invariant through jump flight.
+    // Energy stored in a compressed cushion or ball contact is not counted:
+    // the readout dips while the contact lasts and comes back without it.
     totalEnergy() {
-      // Full mechanical energy.  The gravitational term makes the readout an
-      // invariant through jump flight instead of dipping at the apex, and
-      // lets conservation assertions hold while a ball is airborne.
       return this.balls.reduce((sum, ball) => {
         if (ball.pocketed) return sum;
         const linear = 0.5 * ball.mass * (ball.vel.x * ball.vel.x + ball.velY * ball.velY + ball.vel.z * ball.vel.z);
@@ -226,7 +205,8 @@
       return {
         mode: this.mode, rackSeed: this.rackSeed, params: { ...this.params }, clothPreset: this.clothPreset,
         cueType: this.cueType, tipType: this.tipType,
-        balls: this.balls.map(cloneBall), time: this.time, shotTime: this.shotTime, inShot: this.inShot,
+        balls: this.balls.map(cloneBall), softContacts: copyContacts(this.softContacts),
+        time: this.time, shotTime: this.shotTime, inShot: this.inShot,
       };
     }
 
@@ -238,6 +218,7 @@
       this.cueType = CUE_SPECS[snapshot.cueType] ? snapshot.cueType : this.cueType;
       this.tipType = TIP_PRESETS[snapshot.tipType] ? snapshot.tipType : this.tipType;
       this.balls = snapshot.balls.map(cloneBall);
+      this.softContacts = copyContacts(snapshot.softContacts);
       this.time = snapshot.time;
       this.shotTime = snapshot.shotTime;
       this.inShot = snapshot.inShot;
@@ -261,6 +242,7 @@
       copy.rackSeed = this.rackSeed;
       copy.balls = this.balls.map(cloneBall);
       copy.collisionCooldown = new Map();
+      copy.softContacts = copyContacts(this.softContacts);
       copy.lastCueMetrics = this.lastCueMetrics ? { ...this.lastCueMetrics } : null;
       copy.lastCushionEvent = null;
       return copy;

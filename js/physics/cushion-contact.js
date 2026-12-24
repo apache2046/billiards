@@ -5,6 +5,7 @@
   const Physics = global.BilliardsPhysics;
   const { G, CUSHION_STIFFNESS, CUSHION_SUBSTEP, cushionFrame } = Physics;
   const NO_CONTACTS = Object.freeze([]);
+  const deepest = (contacts) => contacts.reduce((best, c) => (c.depth > best.depth ? c : best));
 
   // Ball against rubber: straight cushions, jaws and pocket facings.
   class CushionContact {
@@ -27,12 +28,7 @@
       }
       const contacts = this.scanCushionContacts(ball);
       if (!contacts.length) return;
-      const deepest = (list) => list.reduce((best, c) => (c.depth > best.depth ? c : best));
-      let primary = deepest(contacts);
-      let approach = -(ball.vel.x * primary.nx + ball.vel.z * primary.nz);
-      // Resting contact: hold the ball on the surface without exciting the
-      // spring, so frozen balls stay put and never ring against the rubber.
-      if (primary.depth < 2e-5 && Math.abs(approach) < 0.006) {
+      if (this.restsOnCushion(ball, contacts)) {
         for (const c of contacts) {
           ball.pos.x += c.nx * c.depth;
           ball.pos.z += c.nz * c.depth;
@@ -92,12 +88,15 @@
         }
       }
       const touch = this.scanCushionContacts(ball);
-      if (touch.length) {
-        primary = deepest(touch);
-        approach = -(ball.vel.x * primary.nx + ball.vel.z * primary.nz);
-      }
-      this.beginRailContact(ball, primary, approach);
+      this.beginRailContact(ball, touch.length ? touch : contacts);
       this.integrateRailContact(ball, rewound, dt);
+    }
+
+    // Resting contact: such a ball is held on the surface without exciting
+    // the spring, so frozen balls stay put and never ring against the rubber.
+    restsOnCushion(ball, contacts) {
+      const { depth, nx, nz } = deepest(contacts);
+      return depth < 2e-5 && Math.abs(ball.vel.x * nx + ball.vel.z * nz) < 0.006;
     }
 
     // Ids of the cushion pieces within `slack` of the ball's surface.
@@ -202,7 +201,8 @@
     // normal force is driven into the slate; its partial return is the
     // visible hop off the rail on firm square hits, and a jumping ball
     // striking below its centre is deflected upward instead.
-    beginRailContact(ball, primary, approach) {
+    beginRailContact(ball, contacts) {
+      const primary = deepest(contacts), approach = -(ball.vel.x * primary.nx + ball.vel.z * primary.nz);
       const R = ball.radius;
       const noseHeight = clamp(this.table.cushionContactHeight - R - Math.max(0, ball.posY), -R * 0.49, R * 0.49);
       const reach = Math.sqrt(Math.max(R * R - noseHeight * noseHeight, R * R * 0.72));
@@ -231,7 +231,9 @@
       };
     }
 
-    integrateRailContact(ball, budget, dt) {
+    // Force and torque of the rubber, the nose friction and the loaded slate
+    // on the ball over one sub-step h.
+    railLoad(ball, contacts, h) {
       const contact = ball.railContact;
       const { noseHeight, reach, horizontal, vertical, chi, viscosity } = contact;
       const mu = this.params.frictionCushion;
@@ -244,102 +246,107 @@
       // posY never changes in an episode and this is the plain depth.
       const tilt = vertical / horizontal;
       const lift = ball.posY - contact.startY;
-      const baseStep = Math.min(CUSHION_SUBSTEP, dt);
+      let fx = 0, fy = 0, fz = 0, torqueX = 0, torqueY = 0, torqueZ = 0;
+      for (const c of contacts) {
+        contact.maxDepth = Math.max(contact.maxDepth, c.depth);
+        const depth = c.depth - tilt * lift;
+        if (!(depth > 0)) continue;
+        const rate = -(ball.vel.x * c.nx + ball.vel.z * c.nz) - tilt * ball.velY;
+        const fn = CUSHION_STIFFNESS * depth * Math.sqrt(depth) * (1 + chi * rate) + viscosity * rate;
+        if (!(fn > 0)) continue;
+        // The contact normal points from the nose through the ball centre:
+        // mostly horizontal push-back plus a slate-ward vertical component.
+        fx += fn * c.nx * horizontal;
+        fz += fn * c.nz * horizontal;
+        fy += fn * vertical;
+        const armX = -c.nx * reach, armY = noseHeight, armZ = -c.nz * reach;
+        const surfX = ball.vel.x + ball.omega.y * armZ - ball.omega.z * armY;
+        const surfY = ball.velY + ball.omega.z * armX - ball.omega.x * armZ;
+        const surfZ = ball.vel.z + ball.omega.x * armY - ball.omega.y * armX;
+        const tX = -c.nz, tZ = c.nx;
+        const frame = cushionFrame(c.nx, c.nz, vertical);
+        const slipT = surfX * tX + surfZ * tZ;
+        const slipY = surfX * frame.up.x + surfY * frame.up.y + surfZ * frame.up.z;
+        // Friction direction and budget come from the slip at this
+        // collider's first touch (Han 2005, as used by pooltool): Coulomb
+        // sliding along that direction until the impulse that would have
+        // stopped the initial slip is spent.  The contact does not stick
+        // and reverse as the tilted normal load lifts the ball's surface
+        // past the nose, so the incoming top/back spin leaves its mark —
+        // roll in comes out near stun, stun in with some roll (Dr Dave
+        // HSV B.15) — and a rolling ball keeps most of its along-rail speed
+        // (measured rebound angles, TP B.11).  A sticking re-grip made
+        // every straight-in impact leave with the same slight draw.
+        let grip = contact.grip[c.id];
+        if (!grip) {
+          const slipMag = Math.hypot(slipT, slipY);
+          grip = contact.grip[c.id] = { dirT: 0, dirY: 0, budget: 0, spent: 0, mobility: 1 };
+          if (slipMag >= 1e-6) {
+            grip.dirT = slipT / slipMag; grip.dirY = slipY / slipMag;
+            const sX = grip.dirT * tX + grip.dirY * frame.up.x, sY = grip.dirY * frame.up.y, sZ = grip.dirT * tZ + grip.dirY * frame.up.z;
+            const crossX = armY * sZ - armZ * sY, crossY = armZ * sX - armX * sZ, crossZ = armX * sY - armY * sX;
+            // Effective mobility along the slip direction: the slate carries the
+            // vertical linear reaction, so only the in-plane share moves mass.
+            const onSlate = !ball.pocketFall && ball.posY <= 1e-9 && ball.velY <= 1e-6;
+            const mobility = (sX * sX + sZ * sZ + (onSlate ? 0 : sY * sY)) / ball.mass
+              + (crossX * crossX + crossY * crossY + crossZ * crossZ) / ball.inertia;
+            grip.mobility = Math.max(mobility, 1e-9);
+            grip.budget = slipMag / grip.mobility;
+          }
+        }
+        // Only while the contact still slides that way: friction never
+        // pushes along the slip, so it cannot feed energy into the ball,
+        // and within a sub-step it stops where that slip would reach zero.
+        const along = grip.dirT * slipT + grip.dirY * slipY;
+        if (grip.spent >= grip.budget || along <= 0) continue;
+        const sX = grip.dirT * tX + grip.dirY * frame.up.x, sY = grip.dirY * frame.up.y, sZ = grip.dirT * tZ + grip.dirY * frame.up.z;
+        const friction = Math.min(mu * fn, (grip.budget - grip.spent) / h, along / (h * grip.mobility));
+        grip.spent += friction * h;
+        const ffX = -friction * sX;
+        const ffY = -friction * sY;
+        const ffZ = -friction * sZ;
+        fx += ffX;
+        fy += ffY;
+        fz += ffZ;
+        torqueX += armY * ffZ - armZ * ffY;
+        torqueY += armZ * ffX - armX * ffZ;
+        torqueZ += armX * ffY - armY * ffX;
+      }
+      // Mathavan (2010): the slate is a second loaded friction contact
+      // during a cushion impact — the nose drives the ball downward and
+      // cloth friction at the bottom patch works against mg plus that
+      // extra load for the whole episode (the per-step cloth solver stands
+      // aside while the episode owns the ball).
+      if (!ball.pocketFall && ball.posY <= 1e-9 && ball.velY <= 1e-6) {
+        const slateLoad = Math.max(0, ball.mass * G - fy);
+        const R = ball.radius;
+        const slipX = ball.vel.x + ball.omega.z * R;
+        const slipZ = ball.vel.z - ball.omega.x * R;
+        const slip = Math.hypot(slipX, slipZ);
+        if (slip > 1e-6 && slateLoad > 0) {
+          // In-plane mobility of the bottom patch is 1/m + R²/I = 7/(2m).
+          const holdForce = slip / (h * (7 / (2 * ball.mass)));
+          const friction = Math.min(this.params.muSlide * slateLoad, holdForce);
+          const fxSlate = -friction * slipX / slip;
+          const fzSlate = -friction * slipZ / slip;
+          fx += fxSlate;
+          fz += fzSlate;
+          torqueX += -R * fzSlate;
+          torqueZ += R * fxSlate;
+        }
+      }
+      return { fx, fy, fz, torqueX, torqueY, torqueZ };
+    }
+
+    integrateRailContact(ball, budget, dt) {
+      const contact = ball.railContact, baseStep = Math.min(CUSHION_SUBSTEP, dt);
       let consumed = 0;
       let engaged = true;
       for (let i = 0; i < 220 && consumed < budget - 1e-12; i += 1) {
         const contacts = this.scanCushionContacts(ball);
         if (!contacts.length) { engaged = false; break; }
         const h = Math.min(baseStep, budget - consumed);
-        let fx = 0, fy = 0, fz = 0, torqueX = 0, torqueY = 0, torqueZ = 0;
-        for (const c of contacts) {
-          contact.maxDepth = Math.max(contact.maxDepth, c.depth);
-          const depth = c.depth - tilt * lift;
-          if (!(depth > 0)) continue;
-          const rate = -(ball.vel.x * c.nx + ball.vel.z * c.nz) - tilt * ball.velY;
-          const fn = CUSHION_STIFFNESS * depth * Math.sqrt(depth) * (1 + chi * rate) + viscosity * rate;
-          if (!(fn > 0)) continue;
-          // The contact normal points from the nose through the ball centre:
-          // mostly horizontal push-back plus a slate-ward vertical component.
-          fx += fn * c.nx * horizontal;
-          fz += fn * c.nz * horizontal;
-          fy += fn * vertical;
-          const armX = -c.nx * reach, armY = noseHeight, armZ = -c.nz * reach;
-          const surfX = ball.vel.x + ball.omega.y * armZ - ball.omega.z * armY;
-          const surfY = ball.velY + ball.omega.z * armX - ball.omega.x * armZ;
-          const surfZ = ball.vel.z + ball.omega.x * armY - ball.omega.y * armX;
-          const tX = -c.nz, tZ = c.nx;
-          const frame = cushionFrame(c.nx, c.nz, vertical);
-          const slipT = surfX * tX + surfZ * tZ;
-          const slipY = surfX * frame.up.x + surfY * frame.up.y + surfZ * frame.up.z;
-          // Friction direction and budget come from the slip at this
-          // collider's first touch (Han 2005, as used by pooltool): Coulomb
-          // sliding along that direction until the impulse that would have
-          // stopped the initial slip is spent.  The contact does not stick
-          // and reverse as the tilted normal load lifts the ball's surface
-          // past the nose, so the incoming top/back spin leaves its mark —
-          // roll in comes out near stun, stun in with some roll (Dr Dave
-          // HSV B.15) — and a rolling ball keeps most of its along-rail speed
-          // (measured rebound angles, TP B.11).  A sticking re-grip made
-          // every straight-in impact leave with the same slight draw.
-          let grip = contact.grip[c.id];
-          if (!grip) {
-            const slipMag = Math.hypot(slipT, slipY);
-            grip = contact.grip[c.id] = { dirT: 0, dirY: 0, budget: 0, spent: 0, mobility: 1 };
-            if (slipMag >= 1e-6) {
-              grip.dirT = slipT / slipMag; grip.dirY = slipY / slipMag;
-              const sX = grip.dirT * tX + grip.dirY * frame.up.x, sY = grip.dirY * frame.up.y, sZ = grip.dirT * tZ + grip.dirY * frame.up.z;
-              const crossX = armY * sZ - armZ * sY, crossY = armZ * sX - armX * sZ, crossZ = armX * sY - armY * sX;
-              // Effective mobility along the slip direction: the slate carries the
-              // vertical linear reaction, so only the in-plane share moves mass.
-              const onSlate = !ball.pocketFall && ball.posY <= 1e-9 && ball.velY <= 1e-6;
-              const mobility = (sX * sX + sZ * sZ + (onSlate ? 0 : sY * sY)) / ball.mass
-                + (crossX * crossX + crossY * crossY + crossZ * crossZ) / ball.inertia;
-              grip.mobility = Math.max(mobility, 1e-9);
-              grip.budget = slipMag / grip.mobility;
-            }
-          }
-          // Only while the contact still slides that way: friction never
-          // pushes along the slip, so it cannot feed energy into the ball,
-          // and within a sub-step it stops where that slip would reach zero.
-          const along = grip.dirT * slipT + grip.dirY * slipY;
-          if (grip.spent >= grip.budget || along <= 0) continue;
-          const sX = grip.dirT * tX + grip.dirY * frame.up.x, sY = grip.dirY * frame.up.y, sZ = grip.dirT * tZ + grip.dirY * frame.up.z;
-          const friction = Math.min(mu * fn, (grip.budget - grip.spent) / h, along / (h * grip.mobility));
-          grip.spent += friction * h;
-          const ffX = -friction * sX;
-          const ffY = -friction * sY;
-          const ffZ = -friction * sZ;
-          fx += ffX;
-          fy += ffY;
-          fz += ffZ;
-          torqueX += armY * ffZ - armZ * ffY;
-          torqueY += armZ * ffX - armX * ffZ;
-          torqueZ += armX * ffY - armY * ffX;
-        }
-        // Mathavan (2010): the slate is a second loaded friction contact
-        // during a cushion impact — the nose drives the ball downward and
-        // cloth friction at the bottom patch works against mg plus that
-        // extra load for the whole episode (the per-step cloth solver stands
-        // aside while the episode owns the ball).
-        if (!ball.pocketFall && ball.posY <= 1e-9 && ball.velY <= 1e-6) {
-          const slateLoad = Math.max(0, ball.mass * G - fy);
-          const R = ball.radius;
-          const slipX = ball.vel.x + ball.omega.z * R;
-          const slipZ = ball.vel.z - ball.omega.x * R;
-          const slip = Math.hypot(slipX, slipZ);
-          if (slip > 1e-6 && slateLoad > 0) {
-            // In-plane mobility of the bottom patch is 1/m + R²/I = 7/(2m).
-            const holdForce = slip / (h * (7 / (2 * ball.mass)));
-            const friction = Math.min(this.params.muSlide * slateLoad, holdForce);
-            const fxSlate = -friction * slipX / slip;
-            const fzSlate = -friction * slipZ / slip;
-            fx += fxSlate;
-            fz += fzSlate;
-            torqueX += -R * fzSlate;
-            torqueZ += R * fxSlate;
-          }
-        }
+        const { fx, fy, fz, torqueX, torqueY, torqueZ } = this.railLoad(ball, contacts, h);
         ball.vel.x += fx / ball.mass * h;
         ball.vel.z += fz / ball.mass * h;
         if (fy < 0 && !ball.pocketFall && ball.posY <= 1e-9 && ball.velY <= 1e-6) contact.downImpulse -= fy * h;

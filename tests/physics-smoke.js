@@ -480,11 +480,14 @@ function lateralAtOnePointTwoMetres(elevation) {
 // drops by (5/2R)·μ(1+e)·v·sinθ.  The tip's draw itself takes no cos(θ).
 {
   const world = new PhysicsWorld('chineseEight', { silent: true });
-  const R = world.params.radius, mu = world.params.muSlide, e = 0.6;
+  const R = world.params.radius, mu = world.params.muSlide;
   const options = { direction: { x: 1, z: 0 }, speed: 3, tipX: 0, tipY: -0.5 };
   const flat = world.cueImpactMetrics({ ...options, elevation: 0 });
   const steep = world.cueImpactMetrics({ ...options, elevation: 30 });
   const theta = 30 * Math.PI / 180;
+  // A firm landing returns TP B.10's 0.6; only gentle ones lose more.
+  const downSpeed = steep.speed * Math.sin(Math.PI / 6), e = BilliardsPhysics.slateRebound(downSpeed) / downSpeed;
+  assert.ok(Math.abs(e - 0.6) < 1e-3, `slate restitution ${e} at ${downSpeed.toFixed(2)} m/s`);
   assert.ok(steep.launchSpeed > 0, 'a 30° stroke at this speed should hop');
   assert.ok(Math.abs(flat.horizontalSpeed - flat.speed) < 1e-12, 'a level stroke keeps its speed');
   const expected = steep.speed * (Math.cos(theta) - mu * (1 + e) * Math.sin(theta));

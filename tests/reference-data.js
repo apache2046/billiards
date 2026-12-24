@@ -101,6 +101,25 @@ for (const [speed, measured] of [[0.5, 0.9], [1.5, 0.895], [2, 0.88], [3, 0.845]
   assert.ok(Math.abs(shot.event.restitution - measured) < 0.03, `snooker COR at ${speed} m/s: ${shot.event.restitution.toFixed(3)}`);
 }
 
+// The Corner-5 diamond system, the oldest benchmark of a table's rails: from
+// the corner (5) at first-rail diamond a, a rolling ball with natural running
+// English reaches the third rail at diamond 5 − a.  A mirror would give
+// 8 − 2a, right only at a = 3.
+for (const speed of [2, 3]) for (const aim of [1.5, 2, 2.5, 3]) {
+  const w = new PhysicsWorld('eight', { silent: true }), c = w.getCueBall(), R = c.radius;
+  w.balls = [c];
+  const W = w.table.width, H = w.table.height, diamond = W / 8, setback = 0.0937;
+  const dx = W - aim * diamond, dz = H + setback, length = Math.hypot(dx, dz), d = { x: dx / length, z: dz / length };
+  Object.assign(c, { pos: { x: -W / 2 + d.x * 0.35, z: -H / 2 + d.z * 0.35 }, vel: { x: d.x * speed, z: d.z * speed },
+    omega: { x: d.z * speed / R, y: -0.5 * speed / R, z: -d.x * speed / R }, state: 'rolling' });
+  const rails = [];
+  w.onEvent((e) => { if (e.type === 'cushion') rails.push({ id: e.cushionId, x: c.pos.x }); });
+  for (let i = 0; i < 20000 && rails.length < 3 && w.isMoving(); i += 1) w.step(0.0005);
+  assert.ok(rails[2]?.id.startsWith('bottom'), `Corner-5 at ${aim}: wrong rails ${rails.map((r) => r.id)}`);
+  const reached = (W / 2 - rails[2].x) / diamond;
+  assert.ok(Math.abs(reached - (5 - aim)) < 0.25, `Corner-5 at ${speed} m/s: 5 − ${aim} came out at ${reached.toFixed(2)}`);
+}
+
 // Dr Dave TP B.10: a 5.0 m/s draw stroke with 34.84 rev/s of backspin keeps
 // 31.43 rev/s over 2 ft level, 30.12 from a 5° cue and 27.42 from 12°: the
 // slate's reaction to an elevated stroke is a sliding friction contact.
@@ -137,4 +156,4 @@ for (const [speed, measured] of [[0.5, 0.9], [1.5, 0.895], [2, 0.88], [3, 0.845]
   assert.ok(Math.abs(fast - slow) < 1e-6, 'sidespin decay must not depend on the spin rate');
 }
 
-console.log('CueLab reference data passed (TP B.11 rebound angles, HSV B.15 straight-in kicks, TP B.28 banks, running/reverse English, Mathavan snooker COR, TP B.10 elevated draw, TP B.2 spin decay).');
+console.log('CueLab reference data passed (TP B.11 rebound angles, HSV B.15 straight-in kicks, TP B.28 banks, running/reverse English, Mathavan snooker COR, Corner-5 diamonds, TP B.10 elevated draw, TP B.2 spin decay).');

@@ -139,7 +139,7 @@ const url = process.env.CUELAB_TEST_URL || 'http://localhost:8080';
     });
     // The break is played with the cue ball in hand behind the head string;
     // an 8 potted on the break is spotted and the breaker continues (§5.4).
-    await page.goto(`${url}/?rack=557`);
+    await page.goto(`${url}/?rack=175`);
     await page.waitForFunction(() => window.cueLab?.renderer?.lastRenderSignature);
     assert.equal(await page.evaluate(() => cueLab.rule.ballInHand), 'kitchen');
     await page.evaluate(() => {

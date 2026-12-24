@@ -2,6 +2,7 @@
   'use strict';
 
   const Physics = global.BilliardsPhysics;
+  const { BALL_YOUNG, BALL_POISSON, SLATE_RESTITUTION, CLOTH_CUSHIONING, HOP_FLOOR } = Physics;
 
   // Alciatore's measured ball-ball sliding friction falls off exponentially with
   // contact slip speed; this is what makes soft-speed shots throw the most.
@@ -47,5 +48,30 @@
     omega.z += (R * fx) / inertia;
   }
 
-  Object.assign(Physics, { ballBallFriction, cushionFrame, restingBall, spatialBall, slateFrictionKick });
+  // Rebound speed of a ball that comes down on the cloth at `speed`.
+  function slateRebound(speed) {
+    const rebound = speed * SLATE_RESTITUTION * (1 - Math.exp(-speed / CLOTH_CUSHIONING));
+    return rebound > HOP_FLOOR ? rebound : 0;
+  }
+
+  // Two resin balls pressed together are a Hertz spring, F = k·δ^{3/2}.  The
+  // loss term grows with δ^{1/4} (Tsuji 1992), which makes the restitution of
+  // a collision independent of its speed; its coefficient follows from the
+  // restitution in closed form (Antypov & Elliott 2011).
+  function hertzContact(a, b, restitution) {
+    const mass = a.mass * b.mass / (a.mass + b.mass);
+    const radius = a.radius * b.radius / (a.radius + b.radius);
+    const modulus = BALL_YOUNG / (2 * (1 - BALL_POISSON * BALL_POISSON));
+    const stiffness = 4 / 3 * modulus * Math.sqrt(radius);
+    const loss = Math.log(restitution);
+    return {
+      stiffness,
+      damping: -Math.sqrt(5) * loss / Math.hypot(loss, Math.PI) * Math.sqrt(mass * stiffness),
+      reducedMass: mass,
+      // How long the pair stays in contact after closing at `speed`.
+      duration: (speed) => 2.87 * Math.pow(mass * mass / (radius * modulus * modulus * Math.max(speed, 1e-4)), 0.2),
+    };
+  }
+
+  Object.assign(Physics, { slateRebound, hertzContact, ballBallFriction, cushionFrame, restingBall, spatialBall, slateFrictionKick });
 })(window);

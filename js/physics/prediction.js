@@ -81,7 +81,8 @@
     predictionResult(job) {
       const paths = new Map([...job.paths].filter(([id, path]) => path.length > 1 || id === 'cue'));
       const events = job.events.slice();
-      const firstHit = events.find((e) => e.type === 'ball-ball' && (e.aId === 'cue' || e.bId === 'cue')) || null;
+      const firstHit = events.filter((e) => e.type === 'ball-ball' && (e.aId === 'cue' || e.bId === 'cue'))
+        .reduce((first, e) => (!first || e.touchTime < first.touchTime ? e : first), null);
       const cuePath = paths.get('cue') || [];
       let cueDistance = 0;
       for (let i = 1; i < cuePath.length; i += 1) cueDistance += Math.hypot(cuePath[i].x - cuePath[i - 1].x, cuePath[i].z - cuePath[i - 1].z);

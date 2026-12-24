@@ -3,7 +3,7 @@
 
   const { V2, clamp } = global.BilliardsMath;
   const Physics = global.BilliardsPhysics;
-  const { CUE_SPECS, TIP_PRESETS, TIP_CURVATURE_RADIUS, SLATE_RESTITUTION, slateFrictionKick } = Physics;
+  const { CUE_SPECS, TIP_PRESETS, TIP_CURVATURE_RADIUS, slateRebound, slateFrictionKick } = Physics;
 
   // The cue strike: a rigid off-centre impulse with end-mass squirt, the
   // miscue limit and the slate's reaction to an elevated stick.
@@ -14,8 +14,8 @@
       const spec = CUE_SPECS[options.cueType] || this.getCueSpec();
       const tipSpec = TIP_PRESETS[options.tipType] || this.getTipSpec();
       let direction = V2.normalize(options.direction || { x: 1, z: 0 });
-      // A hard break sends the cue ball at roughly 8–11 m/s.
-      const speedInput = clamp(options.speed || 1, 0.05, 10);
+      // Top professional breaks reach 25–30 mph, 11–13 m/s.
+      const speedInput = clamp(options.speed || 1, 0.05, 13);
       const requestedTipX = options.tipX || 0;
       const requestedTipY = options.tipY || 0;
       // The chalked tip grips only while the contact normal stays inside the
@@ -95,11 +95,10 @@
         z: -direction.x * contactY * angularScale + direction.z * sideTorque * Math.sin(elevation),
       };
       // The impulse points forward-and-down along the cue.  The slate stops
-      // the downward part and returns some of it as a hop (the legal jump/
-      // massé mechanism); tiny vertical speeds are swallowed by the cloth.
+      // the downward part and returns some of it as a hop, the legal jump and
+      // massé mechanism, and the reason a firm draw stroke leaves the bed.
       const downSpeed = speed * Math.sin(elevation);
-      const liftSpeed = downSpeed * SLATE_RESTITUTION;
-      const launchSpeed = liftSpeed > 0.30 ? liftSpeed : 0;
+      const launchSpeed = slateRebound(downSpeed);
       // That slate reaction is itself a sliding friction contact (TP B.10):
       // an elevated stroke loses some speed and draw at once, and a massé
       // starts to turn before it even leaves the slate.

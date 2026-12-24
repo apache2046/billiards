@@ -311,7 +311,7 @@
     }
 
     emptyShotRecord() {
-      return { firstContact: null, potted: [], offTable: [], railAfterContact: false, railBalls: [],
+      return { firstContact: null, firstTouch: null, potted: [], offTable: [], railAfterContact: false, railBalls: [],
         lowestAtStart: null, expectedAtStart: null, cueRail: null, returnedCueRail: null };
     }
 
@@ -910,11 +910,11 @@
     }
 
     // Up to ~80 % the slider keeps its established feel; the last fifth is
-    // the break zone.  A real power break sends the cue ball at 8–11 m/s,
-    // while the old curve topped out near 6 m/s and could not open a rack.
+    // the break zone.  Full power sends the cue ball off at about 11 m/s, the
+    // 24 mph Onoda measured as the average of tournament breaks.
     speedFromPower() {
       const breakZone = smoothstep(0.8, 1, this.power);
-      return 0.18 + 6.15 * Math.pow(this.power, 1.34) + 3.15 * breakZone * breakZone;
+      return 0.18 + 6.15 * Math.pow(this.power, 1.34) + 4.9 * breakZone * breakZone;
     }
 
     // The stick is a solid tapered rod: it has to pass over the cushion, the
@@ -1065,8 +1065,12 @@
       } else if (event.type === 'ball-ball') {
         this.sound.click('ball', clamp(event.speed / 4, 0.1, 1), pan);
         this.addEffect(event.position, 'ball', event.speed);
-        if (!this.shotRecord.firstContact && (event.aId === 'cue' || event.bId === 'cue')) {
+        // Contacts are reported when they end; the referee wants the one
+        // that began first.
+        const { firstTouch } = this.shotRecord;
+        if ((event.aId === 'cue' || event.bId === 'cue') && (firstTouch == null || event.touchTime < firstTouch)) {
           this.shotRecord.firstContact = event.aId === 'cue' ? event.bId : event.aId;
+          this.shotRecord.firstTouch = event.touchTime;
         }
       } else if (event.type === 'cushion') {
         this.sound.click('rail', clamp(event.speed / 4, 0.08, 0.85), pan);
@@ -1751,7 +1755,9 @@
       // A straight aiming ray cannot describe squirt, swerves or jump shots.
       // Build planar teaching aids from the simulated first collision only;
       // a spatial impact has no meaningful table-plane ghost or 90° line.
-      if (Math.abs(event.normal.y || 0) > 1e-5 || (event.position.y || 0) > cue.radius + 1e-5) return null;
+      // (Every real stroke hops a fraction of a millimetre; that still counts
+      // as planar.)
+      if (Math.abs(event.normal.y || 0) > 0.03) return null;
       const cueIsA = event.aId === 'cue';
       const target = this.world.getBall(cueIsA ? event.bId : event.aId);
       const incoming = cueIsA ? event.incomingA : event.incomingB;

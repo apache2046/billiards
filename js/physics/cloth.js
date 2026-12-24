@@ -2,33 +2,34 @@
   'use strict';
 
   const Physics = global.BilliardsPhysics;
-  const { G, SLATE_RESTITUTION, slateFrictionKick } = Physics;
+  const { G, slateRebound, slateFrictionKick } = Physics;
 
   // Ball on cloth: sliding, rolling, pivoting and touching down.
   class ClothContact {
-    // Touchdown after flight: the normal impulse m(1+e)|vy| sets a Coulomb
-    // budget for one friction kick at the contact patch.  This is what makes
-    // massé shots grab and hook after the hop instead of skidding on rails.
-    landBall(ball) {
-      const impactSpeed = -ball.velY;
-      if (impactSpeed < 0.05) return;
-      // A rebound too small to leave the cloth (< 0.3 m/s) is absorbed, so the
-      // normal impulse is then just the arrest m·|v_y|.
-      const rebound = impactSpeed * SLATE_RESTITUTION;
-      slateFrictionKick(ball.vel, ball.omega, ball.radius, ball.mass, ball.inertia, this.params.muSlide,
-        ball.mass * (impactSpeed + (rebound < 0.30 ? 0 : rebound)));
-      ball.state = 'sliding';
+    // Touchdown after flight, on the slate at posY = 0.  The normal impulse
+    // sets a Coulomb budget for one friction kick at the contact patch; this
+    // is what makes massé shots grab and hook after the hop.
+    touchDown(ball) {
+      const speed = Math.max(0, -ball.velY), rebound = slateRebound(speed);
+      ball.posY = 0;
+      ball.velY = rebound;
+      slateFrictionKick(ball.vel, ball.omega, ball.radius, ball.mass, ball.inertia, this.params.muSlide, ball.mass * (speed + rebound));
+      ball.state = rebound > 0 ? 'airborne' : 'sliding';
     }
 
-    evolveBall(ball, dt) {
-      const R = ball.radius;
+    // Velocities of a supported ball after dt: the slip is followed to the
+    // instant it vanishes, the rest of the step is pure rolling.  A ball in
+    // the middle of a collision may be barely moving yet and must not be
+    // declared at rest (`mayRest`).
+    evolveBall(ball, dt, mayRest = true) {
+      const R = ball.radius, table = this.table;
       const speed = Math.hypot(ball.vel.x, ball.vel.z);
       const slipX = ball.vel.x + ball.omega.z * R;
       const slipZ = ball.vel.z - ball.omega.x * R;
       const slip = Math.hypot(slipX, slipZ);
-      const nap = this.table.clothNap || { x: 1, z: 0 };
+      const nap = table.clothNap || { x: 1, z: 0 };
       const napProjection = speed > 1e-8 ? (ball.vel.x * nap.x + ball.vel.z * nap.z) / speed : 0;
-      const clothResistance = 1 - (this.table.clothNapStrength || 0) * napProjection;
+      const clothResistance = 1 - (table.clothNapStrength || 0) * napProjection;
 
       let rollTime = dt;
       if (slip > 1e-7) {
@@ -44,10 +45,19 @@
         rollTime = dt - slideTime;
         ball.state = 'sliding';
       }
-      const rollingSpeed = Math.hypot(ball.vel.x, ball.vel.z);
+      let rollingSpeed = Math.hypot(ball.vel.x, ball.vel.z);
       if (rollTime > 0 && rollingSpeed > 0.004) {
-        const deceleration = this.params.muRoll * G * clothResistance;
-        const dv = Math.min(rollingSpeed, deceleration * rollTime);
+        const resistance = this.params.muRoll * G;
+        // Combed fibres lean one way, so a slowly rolling ball is also
+        // carried sideways, along the nap: the drift every snooker player
+        // allows for on a slow shot across the table.  It is a small share
+        // of the rolling resistance and never outweighs it.
+        const drift = (table.clothNapDrift || 0) * resistance * rollTime;
+        if (drift > 0) {
+          ball.vel.x += nap.x * drift; ball.vel.z += nap.z * drift;
+          rollingSpeed = Math.hypot(ball.vel.x, ball.vel.z);
+        }
+        const dv = Math.min(rollingSpeed, resistance * clothResistance * rollTime);
         ball.vel.x -= ball.vel.x / rollingSpeed * dv;
         ball.vel.z -= ball.vel.z / rollingSpeed * dv;
         ball.omega.x = ball.vel.z / R;
@@ -69,7 +79,7 @@
 
       const newSpeed = Math.hypot(ball.vel.x, ball.vel.z);
       const newSlip = Math.hypot(ball.vel.x + ball.omega.z * R, ball.vel.z - ball.omega.x * R);
-      if (newSpeed < 0.0055 && newSlip < 0.016) {
+      if (mayRest && newSpeed < 0.0055 && newSlip < 0.016) {
         ball.vel.x = 0; ball.vel.z = 0; ball.omega.x = 0; ball.omega.z = 0;
         if (Math.abs(ball.omega.y) < 0.85) ball.omega.y = 0;
         ball.state = Math.abs(ball.omega.y) > 0 ? 'spinning' : 'stationary';

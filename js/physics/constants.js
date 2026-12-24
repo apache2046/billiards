@@ -57,6 +57,15 @@
     cushionViscosity: 7,
   });
 
+  // Cast phenolic resin.  With these constants Hertz's theory gives contacts of
+  // 310 µs at 3 m/s and 250 µs at 9 m/s, against the 250–300 µs measured for
+  // pool balls (Dr Dave's contact-time FAQ, citing Sorokin).
+  const BALL_YOUNG = 5.84e9;     // Pa
+  const BALL_POISSON = 0.34;
+  // Sub-step while several balls are pressed together: about 60 steps per
+  // contact, which holds the restitution of a pair to 0.1 %.
+  const CLUSTER_STEP = 4e-6;     // s
+
   // Tip diameter and effective front-end mass are kept separate: tip size changes
   // usable contact geometry, while front-end mass is the dominant squirt control.
   // maxOffset is the tip-separation bound of TP A-30 (x/R ≈ 0.45–0.55, tighter
@@ -86,8 +95,13 @@
   const CUSHION_SUBSTEP = 1 / 14400;
 
   // Ball–slate restitution for hops, jump landings and elevated strokes
-  // (Dr Dave TP B.10 uses 0.6; his measured range is 0.5–0.7).
+  // (Dr Dave TP B.10 uses 0.6; his measured range is 0.5–0.7).  Below about
+  // CLOTH_CUSHIONING the cloth, not the slate, stops the ball and returns
+  // less and less of the landing: hops die away instead of ending at a
+  // threshold.  Rebounds under HOP_FLOOR (20 µm high) are treated as rest.
   const SLATE_RESTITUTION = 0.6;
+  const CLOTH_CUSHIONING = 0.15; // m/s, a modelling choice: no data below 0.4 m/s
+  const HOP_FLOOR = 0.02;        // m/s
 
   // Tip curvature radius (nickel-dome leather, ~10 mm).  The tip is a curved
   // surface: a cue axis aimed at offset h on the ball face lands its contact
@@ -136,7 +150,8 @@
 
   Object.assign(Physics, {
     G, POCKET_STEP, POOL_PARAMS, CHINESE_PARAMS, SNOOKER_PARAMS, CUE_SPECS, TIP_PRESETS, TIP_CURVATURE_RADIUS,
-    CUSHION_STIFFNESS, CUSHION_SUBSTEP, SLATE_RESTITUTION,
+    CUSHION_STIFFNESS, CUSHION_SUBSTEP, SLATE_RESTITUTION, CLOTH_CUSHIONING, HOP_FLOOR,
+    BALL_YOUNG, BALL_POISSON, CLUSTER_STEP,
     POOL_COLORS, PALLADIUM_COLORS, SNOOKER_COLORS,
     // Method groups installed on PhysicsWorld by world.js.
     worldParts: [],

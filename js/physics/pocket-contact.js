@@ -1,12 +1,45 @@
 (function (global) {
   'use strict';
 
-  const { V2 } = global.BilliardsMath;
+  const { V2, Quat } = global.BilliardsMath;
   const Physics = global.BilliardsPhysics;
-  const { pocketCoordinates } = Physics;
+  const { G, pocketCoordinates } = Physics;
 
   // Slate edge, pocket liner, potting and balls leaving the table.
   class PocketContact {
+    // Is the ball at, or within one step of, a pocket mouth?
+    nearPocket(ball, dt) {
+      if (ball.pocketed) return ball.sinkTarget && ball.sinkDepth < 0.06;
+      if (ball.pocketFall) return true;
+      const speed = Math.hypot(ball.vel.x, ball.vel.z);
+      if (speed < 0.005 && !ball.velY) return false;
+      const table = this.table, guard = table.pocketGuard + ball.radius + speed * dt;
+      if (Math.abs(ball.pos.x) < table.width / 2 - guard && Math.abs(ball.pos.z) < table.height / 2 - guard) return false;
+      return table.pockets.some((pocket) => Math.hypot(ball.pos.x - pocket.x, ball.pos.z - pocket.z)
+        < Math.max(pocket.radiusAlong, pocket.radiusAcross) + ball.radius + speed * dt);
+    }
+
+    // A potted ball keeps falling through the boot until it is out of sight.
+    sinkBall(ball, dt) {
+      ball.sinkTime += dt;
+      if (!ball.sinkTarget || ball.sinkDepth >= 0.22) return;
+      ball.posY += ball.velY * dt - 0.5 * G * dt * dt;
+      ball.velY -= G * dt;
+      ball.pos.x += ball.vel.x * dt;
+      ball.pos.z += ball.vel.z * dt;
+      const pocket = this.table.pockets.find((p) => p.id === ball.pocketId);
+      if (pocket) this.resolvePocketLiner(ball, pocket);
+      const damping = Math.exp(-1.8 * dt);
+      ball.vel.x *= damping; ball.vel.z *= damping;
+      Quat.integrate(ball.rotation, ball.omega, dt);
+      ball.omega.x *= damping; ball.omega.y *= damping; ball.omega.z *= damping;
+      ball.sinkDepth = Math.min(0.22, -ball.posY);
+      if (ball.sinkDepth >= 0.22) {
+        ball.posY = -0.22;
+        ball.vel = { x: 0, z: 0 }; ball.velY = 0;
+      }
+    }
+
     // Beyond a cushion line and away from every pocket mouth, a ball can only
     // have got there over the top of the cushion.  Once it has passed the
     // outer edge of the rail, or come down onto the rail cap, it has left the
@@ -74,12 +107,7 @@
         }
         // A shallow skim can return to the shelf before the centre drops
         // below it. Treat that as a normal cloth landing, not an awarded pot.
-        if (ball.posY < 0 && ball.posY > -ball.radius) {
-          this.landBall(ball);
-          ball.posY = 0;
-          ball.velY = Math.max(0, -ball.velY * 0.15);
-          if (ball.velY < 0.05) ball.velY = 0;
-        }
+        if (ball.posY < 0) this.touchDown(ball);
         ball.pocketFall = null;
       }
 
