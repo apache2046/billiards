@@ -32,6 +32,9 @@
     }
 
     setPaused(value) {
+      // Pausing in mid-stroke plays the hit first: a frozen arm is no state
+      // the shot could resume from.
+      if (value) this.finishSwing();
       this.paused = value;
       $('#pauseButton').classList.toggle('paused', value);
       $('#pauseButton span').textContent = value ? '继续' : '暂停';
@@ -96,7 +99,20 @@
       else if (this.paused) this.setPaused(false);
       else if (this.rule.winner != null) this.resetRack();
       else if (this.rule.pendingChoice) { this.toast(`${choiceFor(this.rule).waiting}，请先选择`); $('#ruleChoice').focus(); }
-      else this.shoot();
+      else this.stroke();
+    }
+
+    cycleView() {
+      const order = ['perspective', 'top', 'player'];
+      this.setView(order[(order.indexOf(this.renderer.cameraMode) + 1) % order.length]);
+    }
+
+    setView(mode, animate = true) {
+      const cue = this.world.getCueBall();
+      if (cue && !cue.pocketed) this.renderer.setAddress({ x: cue.pos.x, z: cue.pos.z, direction: this.aimDirection });
+      this.renderer.setCameraMode(mode, { animate });
+      this.updateToggleButtons();
+      this.schedulePrediction(true);
     }
 
     updateRuleChoiceUI() {
@@ -119,12 +135,14 @@
     }
 
     updateToggleButtons() {
-      const states = { guideToggle: this.guidesEnabled, diamondToggle: this.gridEnabled, trailToggle: this.trailsEnabled, cameraButton: this.renderer.cameraMode === 'top', soundToggle: this.sound.enabled };
+      const states = { guideToggle: this.guidesEnabled, diamondToggle: this.gridEnabled, trailToggle: this.trailsEnabled, cameraButton: this.renderer.cameraMode !== 'perspective', soundToggle: this.sound.enabled };
       Object.entries(states).forEach(([id, value]) => {
         $(`#${id}`).setAttribute('aria-pressed', String(value));
         if (id !== 'soundToggle') $(`#${id}`).classList.toggle('active', value);
       });
-      $('#cameraButton').setAttribute('aria-label', this.renderer.cameraMode === 'top' ? '切换透视视角' : '切换俯视视角');
+      const next = { perspective: '俯视视角', top: '击球者视角', player: '转播视角' }[this.renderer.cameraMode];
+      $('#cameraButton').setAttribute('aria-label', `切换到${next}`);
+      $('#cameraButton').title = `切换到${next}（V）`;
     }
 
     restorePreferences() {
@@ -336,10 +354,13 @@
       const rpm = cue && !cue.pocketed ? Math.hypot(cue.omega.x, cue.omega.y, cue.omega.z) * 60 / (2 * Math.PI) : 0;
       $('#speedValue').textContent = speed.toFixed(2); $('#liveRpmValue').textContent = Math.round(rpm);
       const stateLabels = { stationary: '静止', sliding: '滑动', rolling: '纯滚动', spinning: '原地旋转', airborne: '腾空', falling: '袋沿下落', pocketed: '已落袋', offTable: '飞出台面' };
-      $('#motionStateValue').textContent = stateLabels[cue?.state] || '静止';
+      // Every stroke hops the ball by a fraction of a millimetre; calling that
+      // airborne would only make the label flicker.
+      const slip = cue ? Math.hypot(cue.vel.x + cue.omega.z * cue.radius, cue.vel.z - cue.omega.x * cue.radius) : 0;
+      const flying = cue && (cue.posY > 0.0008 || Math.abs(cue.velY) > 0.12);
+      $('#motionStateValue').textContent = stateLabels[cue?.state === 'airborne' && !flying ? (slip > 0.012 ? 'sliding' : 'rolling') : cue?.state] || '静止';
       if (cue && !cue.pocketed) {
-        const slip = Math.hypot(cue.vel.x + cue.omega.z * cue.radius, cue.vel.z - cue.omega.x * cue.radius);
-        $('#slipValue').textContent = cue.posY > 1e-6 || cue.velY > 1e-6 ? `离台 ${(Math.max(0, cue.posY) * 100).toFixed(1)} cm`
+        $('#slipValue').textContent = flying ? `离台 ${(Math.max(0, cue.posY) * 100).toFixed(1)} cm`
           : cue.pocketFall ? '袋沿失去支撑' : slip > 0.012 ? `滑差 ${slip.toFixed(2)}` : '无滑动';
       } else $('#slipValue').textContent = '—';
       $('#energyValue').textContent = this.world.totalEnergy().toFixed(2);

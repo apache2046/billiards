@@ -24,6 +24,8 @@
       sideShelf: 0.003,
       cushionContactHeight: 0.037,
       cushionTopHeight: 0.042,
+      cushionBackHeight: 0.056,
+      railTopHeight: 0.059,
       clothNap: { x: 1, z: 0 },
       clothNapStrength: 0.035,
       clothNapDrift: 0.010,
@@ -54,7 +56,9 @@
       cornerShelf: 0.032,
       sideShelf: 0.005,
       cushionContactHeight: 0.0363,
-      cushionTopHeight: 0.048,
+      cushionTopHeight: 0.0405,
+      cushionBackHeight: 0.048,
+      railTopHeight: 0.051,
       clothNap: { x: 1, z: 0 },
       clothNapStrength: 0,
       // WPA: the head string bounds the quarter of the table nearest the
@@ -81,6 +85,8 @@
       // their snooker table (≈ 1.4 R, the same proportion as pool).
       cushionContactHeight: 0.036,
       cushionTopHeight: 0.040,
+      cushionBackHeight: 0.046,
+      railTopHeight: 0.050,
       clothNap: { x: 1, z: 0 },
       clothNapStrength: 0.028,
       // Sideways pull of the nap as a share of the rolling resistance: about
@@ -311,6 +317,24 @@
     return (table.jawRadius - inset) / Math.sin(angle) + (depth - table.jawRadius) / Math.tan(angle);
   }
 
+  // Height of the rail `depth` metres behind the nose line: the rubber's nose,
+  // the cloth rising to the wood, then the wooden cap.  The mesh, the stick's
+  // clearance and a ball in flight all use this one profile.
+  const CUSHION_RIDGE = 0.0035, RAIL_INNER = 0.056;
+  function railHeight(table, depth) {
+    const { cushionContactHeight: nose, cushionTopHeight: top } = table;
+    if (depth < 0) return 0;
+    if (depth < CUSHION_RIDGE) return nose + (top - nose) * depth / CUSHION_RIDGE;
+    if (depth < RAIL_INNER) return cushionClothHeight(table, depth);
+    return table.railTopHeight;
+  }
+
+  // The cloth's own slope, also where it runs in under the wooden cap.
+  function cushionClothHeight(table, depth) {
+    const { cushionTopHeight: top, cushionBackHeight: back, cushionBackDepth } = table;
+    return top + (back - top) * (depth - CUSHION_RIDGE) / (cushionBackDepth - CUSHION_RIDGE);
+  }
+
   // Signed aperture coordinates, with the closest lip point when requested.
   // The inexpensive ellipse test is shared with the rendering cutout.
   function pocketCoordinates(pocket, position, withEdge = false) {
@@ -353,5 +377,5 @@
     };
   }
 
-  Object.assign(Physics, { TABLES, copyTable, configureTable, roundedCushionContour, cushionEndExtension, pocketCoordinates, snookerSpots });
+  Object.assign(Physics, { TABLES, copyTable, configureTable, CUSHION_RIDGE, RAIL_INNER, railHeight, cushionClothHeight, roundedCushionContour, cushionEndExtension, pocketCoordinates, snookerSpots });
 })(window);

@@ -19,6 +19,7 @@
     togglePlacement() {
       if (!this.placement && this.world.isMoving()) { this.toast('请等球静止后再进入摆球模式'); return; }
       if (!this.placement && this.rule.pendingChoice) { this.toast(`${choiceFor(this.rule).waiting}，请先选择`); return; }
+      this.cancelSwing();
       this.placement = !this.placement;
       this.placementDrag = null;
       this.stage.classList.remove('grabbing');
@@ -184,7 +185,7 @@
 
     loadDrill(kind) {
       if (this.world.isMoving()) { this.toast('请等待球静止后再切换实验'); return; }
-      this.cancelActiveDrags();
+      this.abandonShot();
       this.exitPlacementSilently();
       if (this.world.mode !== 'chineseEight') this.world.setMode('chineseEight');
       else this.world.reset('chineseEight');
@@ -228,6 +229,13 @@
 
     // Any live drag must die with the table it was aimed at — otherwise the
     // held pointer's release fires a stray shot into the fresh layout.
+    // The table is about to change under the player: drop the stroke and any
+    // gesture in progress.
+    abandonShot() {
+      this.cancelSwing();
+      this.cancelActiveDrags();
+    }
+
     cancelActiveDrags() {
       if (this.drag) this.finishChargeDrag(true);
       if (this.viewDrag) this.endViewDrag(true);
@@ -240,7 +248,7 @@
         this.toast('请等球静止后再切换项目');
         return;
       }
-      this.cancelActiveDrags();
+      this.abandonShot();
       this.exitPlacementSilently();
       this.clearDrillSelection();
       this.world.setMode(mode, this.nextRackSeed());
@@ -256,7 +264,7 @@
 
     // A fresh rack on the same table, with whatever equipment is selected.
     rerack() {
-      this.cancelActiveDrags();
+      this.abandonShot();
       this.exitPlacementSilently();
       this.clearDrillSelection();
       this.world.reset(this.world.mode, this.nextRackSeed());
@@ -279,7 +287,7 @@
       // an active shot. Clear gestures and queued shot events with it.
       const snapshot = this.undoStack.pop();
       if (!snapshot) { this.toast('暂无可撤销的击球'); return; }
-      this.cancelActiveDrags();
+      this.abandonShot();
       this.accumulator = 0;
       this.world.restore(snapshot.world); this.rule = snapshot.rule; this.shotNumber = snapshot.shotNumber; this.aimDirection = snapshot.aimDirection;
       this.applyBallSkinColors();

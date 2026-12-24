@@ -142,8 +142,9 @@ for (const mode of ['chineseEight', 'eight', 'snooker']) {
     const front = { x: pocket.throat.x + pocket.outward.x * pocket.shelfDepth, z: pocket.throat.z + pocket.outward.z * pocket.shelfDepth };
     assert.ok(Math.abs(pocketCoordinates(pocket, front).norm - 1) < 1e-12);
   }
-  const { prismGeometry, pocketLinerGeometry, jawGeometry } = BilliardsRenderer.geometry;
-  const meshes = [prismGeometry([[0.009, 0], [0.060, 0], [0.060, 0.042], [0.006, 0.042], [0, 0.037]]), pocketLinerGeometry(), jawGeometry(0.028, 0.042, 0.037)];
+  const { prismGeometry, roundedProfile, pocketLinerGeometry, latheGeometry } = BilliardsRenderer.geometry;
+  const profile = [[0.056, -0.036], [0.14, -0.036], [0.14, 0.05], [0.056, 0.05]], rail = roundedProfile(profile, [0, 0.002, 0.005, 0.003]);
+  const meshes = [prismGeometry(profile), prismGeometry(rail), prismGeometry(rail, 1.27, true), pocketLinerGeometry(), latheGeometry([[0.05, 0], [0.08, 0.2], [0.06, 0.5]], 48, true)];
   for (const mesh of meshes) {
     for (let i = 0; i < mesh.indices.length; i += 3) {
       const [a, b, c] = mesh.indices.slice(i, i + 3).map((n) => n * 3), p = mesh.positions;

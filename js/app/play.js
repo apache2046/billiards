@@ -44,34 +44,43 @@
       };
     }
 
-    shoot() {
-      if (!this.renderer || this.paused || this.world.isMoving()) return;
-      if (this.placement) { this.toast('摆球模式中；按 B 或按钮完成布局后再击球'); return; }
-      if (this.placementDrag) { this.toast('先松开母球完成摆放，再击球'); return; }
-      if (this.rule.winner != null) { this.toast(`本局已结束，P${this.rule.winner + 1} 获胜；重新摆球可开始下一局`); return; }
-      if (this.rule.pendingChoice) { this.toast(`${choiceFor(this.rule).waiting}，请先选择`); return; }
+    // Whether a shot may be played now; says why not when the player can
+    // do something about it.
+    readyToShoot() {
+      if (!this.renderer || this.paused || this.world.isMoving()) return false;
+      const blocked = this.placement ? '摆球模式中；按 B 或按钮完成布局后再击球'
+        : this.placementDrag ? '先松开母球完成摆放，再击球'
+          : this.rule.winner != null ? `本局已结束，P${this.rule.winner + 1} 获胜；重新摆球可开始下一局`
+            : this.rule.pendingChoice ? `${choiceFor(this.rule).waiting}，请先选择` : null;
+      if (blocked) { this.toast(blocked); return false; }
       const cue = this.world.getCueBall();
-      if (!cue || cue.pocketed) { this.world.respotCue(); this.schedulePrediction(true); return; }
+      if (cue && !cue.pocketed) return true;
+      this.world.respotCue(); this.schedulePrediction(true);
+      return false;
+    }
+
+    // Strike the cue ball at once.
+    shoot(options = this.shotOptions()) {
+      this.swing = null;
+      if (!this.readyToShoot()) return;
       this.sound.ensure();
-      const snapshot = {
+      const address = { ...this.world.getCueBall().pos };
+      this.undoStack.push({
         world: this.world.snapshot(),
         rule: JSON.parse(JSON.stringify(this.rule)),
         shotNumber: this.shotNumber,
         aimDirection: { ...this.aimDirection },
-      };
-      this.undoStack.push(snapshot);
+      });
       if (this.undoStack.length > 20) this.undoStack.shift();
       this.shotRecord = new ShotRecord();
       this.actualTrails.clear();
       this.effects.length = 0;
       this.predictedShotDuration = this.prediction?.duration || 2;
-      const success = this.world.strike(this.shotOptions());
-      if (!success) this.undoStack.pop();
-      else {
-        this.prediction = null;
-        this.rule = { ...this.rule, ballInHand: null };
-        $('#statusText').textContent = '观察旋转、碰撞与走位';
-      }
+      if (!this.world.strike(options)) { this.undoStack.pop(); return; }
+      this.beginFollow(options, address);
+      this.prediction = null;
+      this.rule = { ...this.rule, ballInHand: null };
+      $('#statusText').textContent = '观察旋转、碰撞与走位';
     }
 
     handlePhysicsEvent(event) {

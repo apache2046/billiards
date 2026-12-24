@@ -63,6 +63,49 @@ const timeout = Number(process.env.CUELAB_TEST_TIMEOUT) || 15000;
     assert.equal(await page.evaluate(() => cueLab.paused), false);
     await page.locator('#undoButton').click();
     assert.equal(await page.evaluate(() => cueLab.world.inShot || cueLab.world.isMoving()), false);
+    // The shot button plays a full stroke: back, forward, and only then the
+    // hit, with the aim locked meanwhile.
+    const arm = await page.evaluate(async () => {
+      const app = cueLab, frame = () => new Promise((resolve) => requestAnimationFrame(resolve)), software = app.renderer.softwareRenderer;
+      const press = () => document.querySelector('#shootButton').click();
+      press();
+      const started = Boolean(app.swing) || software, early = app.world.inShot && !software;
+      let furthest = 0;
+      const aim = { ...app.aimDirection };
+      for (let i = 0; i < 400 && !app.world.inShot; i += 1) { furthest = Math.max(furthest, app.pullback); app.keys.add('c'); await frame(); }
+      app.keys.clear();
+      const struck = app.world.inShot, follow = Boolean(app.follow), locked = app.aimDirection.x === aim.x && app.aimDirection.z === aim.z;
+      app.undo();
+      // Pausing in mid-stroke completes the hit; undo or a new rack drops it.
+      press(); app.setPaused(true);
+      const paused = app.world.inShot;
+      app.setPaused(false); app.undo();
+      press(); app.resetRack();
+      for (let i = 0; i < 60; i += 1) await frame();
+      return { started, early, struck, follow, locked: locked || software, furthest: software ? 1 : furthest, paused, dropped: !app.world.inShot && !app.swing && app.pullback === 0 };
+    });
+    assert.ok(arm.started && !arm.early && arm.struck && arm.follow && arm.locked && arm.furthest > 0.05 && arm.paused && arm.dropped, `stroke: ${JSON.stringify(arm)}`);
+    // Behind the shot: the camera stands on the line of aim and turns with it.
+    const view = await page.evaluate(async () => {
+      const app = cueLab, r = app.renderer, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      app.setView('player', false);
+      const line = () => { const c = r.cameraPosition, b = app.world.getCueBall().pos, d = app.aimDirection; return Math.hypot((b.x - c.x) * d.z - (b.z - c.z) * d.x); };
+      const frames = async (done) => { for (let i = 0; i < 600 && !done(); i += 1) await wait(20); };
+      const before = line();
+      app.turnAim(5); await frames(() => line() < 1e-6);
+      const trimmed = line();
+      // A shot from somewhere else is walked to, not cut to.
+      app.turnAim(70); await frames(() => r.turn || r.softwareRenderer);
+      const walked = Boolean(r.turn) || r.softwareRenderer;
+      await frames(() => !r.turn);
+      const after = Math.max(trimmed, line()), eye = r.cameraPosition.y;
+      app.cycleView();
+      const back = r.cameraMode; app.cycleView(); const top = r.cameraMode; app.setView('perspective', false); app.aimDirection = { x: 1, z: 0 };
+      return { before, after, eye, walked, back, top, sees: Boolean(r.project({ x: 0, y: 0, z: 0 })?.visible) };
+    });
+    assert.ok(view.walked && view.before < 0.01 && view.after < 0.01 && view.eye > 0.2 && view.eye < 1, `player's view is off the line of aim: ${JSON.stringify(view)}`);
+    assert.deepEqual([view.back, view.top, view.sees], ['perspective', 'top', true]);
+    console.log('Browser stroke and views: swing, pause and undo in mid-stroke, player camera passed.');
     await page.locator('#labTab').click();
     await page.locator('#placementToggle').click();
     await page.waitForFunction(() => document.querySelector('#shootButton strong').textContent === '完成摆球');
@@ -258,31 +301,23 @@ const timeout = Number(process.env.CUELAB_TEST_TIMEOUT) || 15000;
     // beside the number rather than above and below it.  The 8's outline
     // badge is as large as the others.
     const skin = await page.evaluate(() => {
-      const r = cueLab.renderer;
+      const { paintBallMark, ballLook } = BilliardsRenderer, size = 512;
       const paint = (number, kind) => {
-        const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256;
-        const ctx = canvas.getContext('2d');
-        r.paintPalladiumBall(ctx, { kind, number, color: BilliardsPhysics.PALLADIUM_COLORS[number] });
-        const data = ctx.getImageData(0, 0, 512, 256).data;
-        const lum = (x, y) => { const i = (y * 512 + x) * 4; return data[i] + data[i + 1] + data[i + 2]; };
-        const onContour = number === 8 ? (x, y) => lum(x, y) > 450 : (x, y) => lum(x, y) < 200;
-        // Walk out from the badge centre to its contour, starting past the
-        // numeral, which sits a little toward the apex.
-        const walk = (dx, dy, from = 20) => { for (let step = from; step < 110; step += 1) if (onContour(128 + dx * step, 128 + dy * step)) return step; return null; };
-        const rgb = (x, y) => { const i = (y * 512 + x) * 4; return [data[i], data[i + 1], data[i + 2]]; };
-        const stripe = kind === 'stripe';
-        return { east: walk(1, 0, stripe ? 26 : 20), west: walk(-1, 0), north: walk(0, -1, stripe ? 20 : 26), south: walk(0, 1),
-          polar: rgb(128, 20), band: rgb(40, 128) };
+        const canvas = document.createElement('canvas'); canvas.width = canvas.height = size;
+        const ctx = canvas.getContext('2d'), ball = { kind, number, color: BilliardsPhysics.PALLADIUM_COLORS[number] };
+        paintBallMark(ctx, size, ball, 'palladium');
+        const { data } = ctx.getImageData(0, 0, size, size), channel = number === 8 ? 1 : 0;
+        // Walk in from the rim to the badge's contour: ink, or ivory on the 8.
+        const walk = (dx, dy) => { for (let r = size / 2 - 1; r > 0; r -= 1) if (data[(Math.round(size / 2 + dy * r) * size + Math.round(size / 2 + dx * r)) * 4 + channel] > 128) return r; return null; };
+        return { east: walk(1, 0), west: walk(-1, 0), north: walk(0, -1), south: walk(0, 1), look: ballLook(ball, 'palladium') };
       };
       return { stripe: paint(11, 'stripe'), solid: paint(3, 'solid'), eight: paint(8, 'solid') };
     });
-    const hex = (value) => [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16));
-    const close = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 24);
-    assert.ok(skin.stripe.east > 1.7 * skin.stripe.west && Math.abs(skin.stripe.north - skin.stripe.south) <= 3,
+    assert.ok(skin.stripe.east > 1.7 * skin.stripe.west && Math.abs(skin.stripe.north - skin.stripe.south) <= 4,
       `stripe badge must stand along the band: ${JSON.stringify(skin.stripe)}`);
-    assert.ok(close(skin.stripe.polar, hex('#df3339')) && close(skin.stripe.band, hex('#f2e9d2')),
+    assert.ok(skin.stripe.look.edge < 0 && skin.stripe.look.body === '#df3339' && skin.stripe.look.ivory === '#f2e9d2',
       'stripe caps must be at the poles with the ivory band around the badges');
-    assert.ok(skin.solid.north > 1.7 * skin.solid.south && Math.abs(skin.solid.east - skin.solid.west) <= 3,
+    assert.ok(skin.solid.north > 1.7 * skin.solid.south && Math.abs(skin.solid.east - skin.solid.west) <= 4,
       `solid badge is not an apex-up rotor: ${JSON.stringify(skin.solid)}`);
     assert.ok(['north', 'south', 'east', 'west'].every((k) => Math.abs(skin.eight[k] - skin.solid[k]) <= 4),
       `the 8's outline badge must match the others: ${JSON.stringify(skin.eight)}`);

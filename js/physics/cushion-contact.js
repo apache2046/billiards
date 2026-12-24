@@ -11,7 +11,7 @@
   class CushionContact {
     resolveCushions(ball, dt = 1 / 1000) {
       // A ball whose underside clears the cushion top sails over the rail.
-      if (ball.posY > (this.table.cushionTopHeight || 0.042)) {
+      if (ball.posY > this.table.cushionTopHeight) {
         if (ball.railContact) this.finishRailContact(ball);
         return;
       }

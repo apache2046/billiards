@@ -2,6 +2,7 @@
   'use strict';
 
   const { clamp } = global.BilliardsMath;
+  const { railHeight } = global.BilliardsPhysics;
 
   // The stick is a solid tapered rod: it has to pass over the cushion, the
   // rail cap and any ball lying behind the cue ball.  Find the lowest
@@ -58,20 +59,11 @@
       : u < 0.7325 ? tipR * (1.05 + (u - 0.0325) / 0.7 * 0.9975)
         : tipR * (2.0475 + Math.min(1, (u - 0.7435) / 0.6) * 0.86));
     const margin = 0.0005, length = 1.35;
-    const nose = t.cushionContactHeight || 0.037, top = t.cushionTopHeight || 0.042, railTop = top + 0.017;
-    const chinese = t.style === 'chinese';
-    const ramp = chinese ? 0.0035 : 0.006;
-    const obstacle = (beyond) => {
-      if (beyond < 0) return 0;
-      if (beyond < ramp) return nose + (top - nose) * beyond / ramp;
-      if (beyond < 0.056) return chinese ? top + 0.014 * (beyond - 0.0035) / (0.058 - 0.0035) : top;
-      return railTop;
-    };
     for (let u = 0.005; u <= length; u += 0.003) {
       const x = px - d.x * c * u, z = pz - d.z * c * u, y = py + s * u;
       const beyond = Math.max(Math.abs(x) - t.width / 2, Math.abs(z) - t.height / 2);
       if (beyond > t.railWidth) break;
-      if (y - radius(u) / c < obstacle(beyond) + margin) return false;
+      if (y - radius(u) / c < railHeight(t, beyond) + margin) return false;
     }
     // Other balls: shortest distance from each centre to the stick's axis.
     const ax = -d.x * c, ay = s, az = -d.z * c;

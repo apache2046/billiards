@@ -4,7 +4,17 @@
   const { V2, clamp } = global.BilliardsMath;
   const App = global.CueLab;
 
-  // The teaching overlay drawn over the table.
+  // Linear-light colours: they are drawn into the lit scene.
+  const MINT = [0.13, 0.92, 0.55], GOLD = [0.86, 0.52, 0.12], PALE = [0.80, 0.92, 0.86];
+  const LIFT = 0.004;
+  const on = (x, z, y = 0) => ({ x, y: Math.max(0, y) + LIFT, z });
+  const lifted = (path) => {
+    const end = path.findIndex((p) => p.pocketed);
+    return (end < 0 ? path : path.slice(0, end)).map((p) => on(p.x, p.z, p.y));
+  };
+
+  // The teaching overlay: lines and a ghost ball that lie in the scene, with
+  // labels and impact rings drawn over it.
   class Guides {
     resizeGuideCanvas() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -17,13 +27,27 @@
     drawGuides(time) {
       this.resizeGuideCanvas();
       const ctx = this.guideContext;
-      const width = this.guideCanvas.clientWidth, height = this.guideCanvas.clientHeight;
-      ctx.clearRect(0, 0, width, height);
-      if (this.gridEnabled) this.drawTableGrid(ctx);
-      if (this.trailsEnabled) this.drawActualTrails(ctx);
-      if (this.guidesEnabled && !this.world.isMoving() && this.prediction) this.drawPrediction(ctx);
-      if (this.rule.ballInHand && !this.world.isMoving() && !this.placement) this.drawBallInHand(ctx);
+      ctx.clearRect(0, 0, this.guideCanvas.clientWidth, this.guideCanvas.clientHeight);
+      const resting = !this.world.isMoving();
+      if (this.guidesEnabled && resting && this.prediction) this.drawPredictionLabels(ctx);
+      if (this.rule.ballInHand && resting && !this.placement) this.drawBallInHand(ctx);
       this.drawEffects(ctx, time);
+    }
+
+    // The guides that lie on the table, handed to the renderer as one
+    // immutable set.  Rebuilt only when something they show has changed.
+    sceneGuides() {
+      const resting = !this.world.isMoving(), prediction = this.guidesEnabled && resting ? this.prediction : null;
+      const key = [this.gridEnabled, this.trailsEnabled && `${this.trailVersion}:${this.actualTrails.size}`, this.world.mode,
+        prediction && [JSON.stringify(this.assists), this.tipX, this.aimDirection.x, this.aimDirection.z]].join('|');
+      if (this.guideCache?.key !== key || this.guideCache.prediction !== prediction) {
+        const guides = { id: this.guideSerial += 1, lines: [], dots: [], ghost: null };
+        if (this.gridEnabled) this.gridLines(guides);
+        if (this.trailsEnabled) this.trailLines(guides);
+        if (prediction) this.predictionLines(guides);
+        this.guideCache = { key, prediction, guides };
+      }
+      return this.guideCache.guides;
     }
 
     // A dashed ring marks a cue ball that may be picked up and placed.
@@ -36,192 +60,101 @@
       ctx.save();
       ctx.strokeStyle = 'rgba(236, 201, 109, .9)'; ctx.lineWidth = 1.4; ctx.setLineDash([4, 3]);
       ctx.beginPath(); ctx.arc(centre.x, centre.y, radius, 0, Math.PI * 2); ctx.stroke();
-      ctx.setLineDash([]); ctx.font = '600 9px ui-monospace, monospace'; ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(5,20,16,.8)';
-      const label = { kitchen: '线后自由球', d: 'D 区手中球' }[this.rule.ballInHand] || '自由球';
-      const w = ctx.measureText(label).width;
-      ctx.fillRect(centre.x - w / 2 - 5, centre.y - radius - 19, w + 10, 15);
-      ctx.fillStyle = '#f3e3b0'; ctx.fillText(label, centre.x, centre.y - radius - 8);
       ctx.restore();
+      this.tag(ctx, { x: cue.pos.x, y: cue.radius, z: cue.pos.z }, radius + 13, { kitchen: '线后自由球', d: 'D 区手中球' }[this.rule.ballInHand] || '自由球');
     }
 
-    tableClip(ctx) {
-      const t = this.world.table, y = 0.005;
-      const points = [
-        this.renderer.project({ x: -t.width / 2, y, z: -t.height / 2 }), this.renderer.project({ x: t.width / 2, y, z: -t.height / 2 }),
-        this.renderer.project({ x: t.width / 2, y, z: t.height / 2 }), this.renderer.project({ x: -t.width / 2, y, z: t.height / 2 }),
-      ];
-      if (points.some((p) => !p)) return false;
-      ctx.beginPath(); ctx.moveTo(points[0].x, points[0].y); points.slice(1).forEach((p) => ctx.lineTo(p.x, p.y)); ctx.closePath(); ctx.clip();
-      return true;
-    }
-
-    drawTableGrid(ctx) {
-      const t = this.world.table;
-      ctx.save(); if (!this.tableClip(ctx)) { ctx.restore(); return; }
-      // Solid hairlines remain readable in perspective without the moiré produced by tiny dashes.
-      ctx.lineWidth = 0.55; ctx.strokeStyle = 'rgba(178, 233, 214, .075)'; ctx.setLineDash([]);
+    gridLines({ lines, dots }) {
+      const { width: W, height: H } = this.world.table, look = { colour: MINT, opacity: 0.16, width: 1 };
       for (let i = 1; i < 8; i += 1) {
-        const x = -t.width / 2 + t.width * i / 8;
-        this.screenLine(ctx, { x, z: -t.height / 2 }, { x, z: t.height / 2 });
+        const x = -W / 2 + W * i / 8;
+        lines.push({ ...look, points: [on(x, -H / 2), on(x, H / 2)] });
+        [-1, 1].forEach((side) => dots.push({ ...on(x, side * (H / 2 - 0.012)), colour: MINT, opacity: 0.45, size: 4.5 }));
       }
-      for (let i = 1; i < 4; i += 1) {
-        const z = -t.height / 2 + t.height * i / 4;
-        this.screenLine(ctx, { x: -t.width / 2, z }, { x: t.width / 2, z });
-      }
-      ctx.fillStyle = 'rgba(203, 242, 228, .18)';
-      for (let i = 1; i < 8; i += 1) {
-        [-1, 1].forEach((side) => {
-          const p = this.renderer.project({ x: -t.width / 2 + t.width * i / 8, y: 0.007, z: side * (t.height / 2 - 0.012) });
-          if (p) { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(Math.PI / 4); ctx.fillRect(-2, -2, 4, 4); ctx.restore(); }
-        });
-      }
-      ctx.restore();
+      for (let i = 1; i < 4; i += 1) lines.push({ ...look, points: [on(-W / 2, -H / 2 + H * i / 4), on(W / 2, -H / 2 + H * i / 4)] });
     }
 
-    screenLine(ctx, a, b, y = 0.006) {
-      const pa = this.renderer.project({ x: a.x, y, z: a.z }), pb = this.renderer.project({ x: b.x, y, z: b.z });
-      if (!pa || !pb) return;
-      ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
-    }
-
-    drawActualTrails(ctx) {
-      ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // Where the balls actually went, fainter than a prediction.
+    trailLines({ lines }) {
       for (const [id, path] of this.actualTrails) {
-        if (path.length < 2) continue;
-        // Dotted and dimmer than the solid prediction, but still readable on
-        // its own while a shot runs (the prediction is hidden then).
-        ctx.strokeStyle = id === 'cue' ? 'rgba(97, 244, 199, .5)' : 'rgba(229, 189, 101, .36)';
-        ctx.lineWidth = id === 'cue' ? 1.7 : 1.3; ctx.setLineDash([1.5, 4.5]);
-        this.drawWorldPath(ctx, path);
+        const cue = id === 'cue';
+        lines.push({ points: lifted(path), colour: cue ? MINT : GOLD, opacity: cue ? 0.62 : 0.40, width: cue ? 2 : 1.5, dash: [0.012, 0.012] });
       }
-      ctx.restore();
     }
 
-    drawPrediction(ctx) {
-      if (this.assists.trajectory) {
-        ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-        const firstEvent = this.prediction.firstHit;
-        const targetId = firstEvent ? (firstEvent.aId === 'cue' ? firstEvent.bId : firstEvent.aId) : null;
-        for (const [id, path] of this.prediction.paths) {
-          if (path.length < 2) continue;
-          const isCue = id === 'cue', isTarget = id === targetId;
-          if (!isCue && !isTarget) continue;
-          ctx.strokeStyle = isCue ? 'rgba(92, 244, 199, .86)' : 'rgba(235, 192, 94, .86)';
-          ctx.shadowColor = isCue ? 'rgba(50, 238, 183, .55)' : 'rgba(229, 189, 101, .42)';
-          ctx.shadowBlur = 7; ctx.lineWidth = isCue ? 2.1 : 1.8; ctx.setLineDash(isCue ? [] : [7, 4]);
-          this.drawWorldPath(ctx, path);
-          ctx.shadowBlur = 0; this.drawPathDots(ctx, path, isCue ? '#74f4cd' : '#ecc96d');
-        }
-        ctx.restore();
+    predictionLines(guides) {
+      const { lines, dots } = guides, { firstHit, paths } = this.prediction;
+      const targetId = firstHit ? (firstHit.aId === 'cue' ? firstHit.bId : firstHit.aId) : null;
+      if (this.assists.trajectory) for (const id of [targetId, 'cue']) {
+        const path = id && paths.get(id);
+        if (!path || path.length < 2) continue;
+        const cue = id === 'cue', points = lifted(path);
+        lines.push({ points, colour: cue ? MINT : GOLD, opacity: 0.92, width: cue ? 2.4 : 2.1, dash: cue ? null : [0.030, 0.016], glow: 0.28, fade: 0.55 });
+        // One dot every 28 samples: evenly spaced in time, so they close up as
+        // the ball slows.
+        for (let i = 18; i < points.length; i += 28) dots.push({ ...points[i], colour: cue ? MINT : GOLD, opacity: 0.95, size: 4 });
       }
-
-      this.drawAimAllowance(ctx);
-      this.drawCushionImpactGuide(ctx);
-
+      const cue = this.world.getCueBall(), thin = { colour: PALE, opacity: 0.55, width: 1.3, dash: [0.010, 0.012] };
+      const ray = (from, to, look) => lines.push({ ...thin, ...look, points: [on(from.x, from.z), on(to.x, to.z)] });
+      if (Math.abs(this.tipX) >= 0.025 && cue && !cue.pocketed) ray(cue.pos, this.originalLineEnd());
+      const rail = this.predictedRailEvent;
+      if (rail?.incoming && rail?.outgoing) {
+        const { position } = rail, reach = (v, d) => V2.add(position, V2.scale(V2.normalize(v), d));
+        ray(reach(rail.incoming, -0.19), position, { colour: GOLD, opacity: 0.8 });
+        ray(position, reach(rail.outgoing, 0.19), { colour: MINT, opacity: 0.85 });
+        ray(position, reach(rail.normal, 0.14), { opacity: 0.45 });
+      }
       const contact = this.predictedAimContact();
       if (!contact) return;
+      if (this.assists.ghost) guides.ghost = { x: contact.ghost.x, z: contact.ghost.z };
+      if (this.assists.tangent) ray(contact.ghost, this.tangentEnd(contact), { opacity: 0.75 });
+      if (this.assists.pocket) this.pocketCorridor(contact).forEach(([from, to]) => ray(from, to, { colour: GOLD, opacity: 0.5, dash: [0.016, 0.018] }));
+    }
+
+    // Text for the guides above, in screen space so it stays readable.
+    drawPredictionLabels(ctx) {
       const cue = this.world.getCueBall();
-      if (this.assists.ghost) {
-        const centre = this.renderer.project({ x: contact.ghost.x, y: cue.radius, z: contact.ghost.z });
-        const edge = this.renderer.project({ x: contact.ghost.x + cue.radius, y: cue.radius, z: contact.ghost.z });
-        if (centre && edge) {
-          const radius = Math.hypot(edge.x - centre.x, edge.y - centre.y);
-          ctx.save(); ctx.strokeStyle = 'rgba(238, 255, 249, .88)'; ctx.lineWidth = 1.2; ctx.setLineDash([4, 4]);
-          ctx.shadowColor = 'rgba(97,244,199,.45)'; ctx.shadowBlur = 5;
-          ctx.beginPath(); ctx.arc(centre.x, centre.y, radius, 0, Math.PI * 2); ctx.stroke();
-          ctx.restore();
-        }
+      if (Math.abs(this.tipX) >= 0.025 && cue && !cue.pocketed) this.note(ctx, this.originalLineEnd(), '原瞄向');
+      const rail = this.predictedRailEvent;
+      if (rail?.incoming && rail?.outgoing) {
+        this.tag(ctx, { x: rail.position.x, y: 0.045, z: rail.position.z }, 17,
+          `${this.railEffectLabel(rail, true)}  ${rail.incidentAngle.toFixed(1)}°→${rail.reboundAngle.toFixed(1)}°`);
       }
-
-      if (this.assists.tangent) this.drawTangentGuide(ctx, contact);
-      if (this.assists.pocket) this.drawPocketCorridor(ctx, contact);
-      const labelPoint = this.renderer.project({ x: contact.ghost.x, y: cue.radius * 2.2, z: contact.ghost.z });
-      if (labelPoint) {
-        ctx.save(); ctx.font = '600 9px ui-monospace, monospace';
-        const label = `切球 ${contact.cutAngle.toFixed(1)}°`;
-        const w = ctx.measureText(label).width;
-        ctx.fillStyle = 'rgba(5,20,16,.82)'; ctx.fillRect(labelPoint.x - w / 2 - 5, labelPoint.y - 11, w + 10, 17);
-        ctx.fillStyle = '#d9f8ed'; ctx.textAlign = 'center'; ctx.fillText(label, labelPoint.x, labelPoint.y); ctx.restore();
-      }
+      const contact = this.predictedAimContact();
+      if (!contact) return;
+      if (this.assists.tangent) this.note(ctx, this.tangentEnd(contact), '90° 分离线');
+      this.tag(ctx, { x: contact.ghost.x, y: cue.radius * 2.4, z: contact.ghost.z }, 14, `切球 ${contact.cutAngle.toFixed(1)}°`);
     }
 
-    drawAimAllowance(ctx) {
-      if (Math.abs(this.tipX) < 0.025) return;
-      const cue = this.world.getCueBall();
-      if (!cue || cue.pocketed) return;
-      const end = V2.add(cue.pos, V2.scale(this.aimDirection, 0.48));
-      ctx.save();
-      ctx.strokeStyle = 'rgba(225,238,233,.32)'; ctx.lineWidth = 0.9; ctx.setLineDash([3, 5]);
-      this.screenLine(ctx, cue.pos, end, 0.014);
-      const p = this.renderer.project({ x: end.x, y: 0.014, z: end.z });
-      if (p) {
-        ctx.fillStyle = 'rgba(220,235,229,.58)'; ctx.font = '7px ui-monospace, monospace';
-        ctx.fillText('原瞄向', p.x + 4, p.y - 3);
-      }
+    tag(ctx, point, lift, label) {
+      const p = this.renderer.project(point);
+      if (!p) return;
+      ctx.save(); ctx.font = '600 11px ui-monospace, monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const width = ctx.measureText(label).width + 14;
+      ctx.fillStyle = 'rgba(8, 16, 15, .78)';
+      ctx.beginPath(); ctx.roundRect(p.x - width / 2, p.y - lift - 9, width, 18, 5); ctx.fill();
+      ctx.fillStyle = '#e4f7ef'; ctx.fillText(label, p.x, p.y - lift + 0.5);
       ctx.restore();
     }
 
-    drawCushionImpactGuide(ctx) {
-      const event = this.predictedRailEvent;
-      if (!event?.incoming || !event?.outgoing) return;
-      const incoming = V2.normalize(event.incoming);
-      const outgoing = V2.normalize(event.outgoing);
-      const start = V2.sub(event.position, V2.scale(incoming, 0.19));
-      const end = V2.add(event.position, V2.scale(outgoing, 0.19));
-      const normalEnd = V2.add(event.position, V2.scale(event.normal, 0.14));
-      ctx.save(); ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
-      ctx.strokeStyle = 'rgba(229,189,101,.60)'; this.screenLine(ctx, start, event.position, 0.016);
-      ctx.strokeStyle = 'rgba(97,244,199,.74)'; this.screenLine(ctx, event.position, end, 0.016);
-      ctx.strokeStyle = 'rgba(224,239,233,.32)'; this.screenLine(ctx, event.position, normalEnd, 0.016);
-      const p = this.renderer.project({ x: event.position.x, y: 0.045, z: event.position.z });
-      if (p) {
-        const label = `${this.railEffectLabel(event, true)}  ${event.incidentAngle.toFixed(1)}°→${event.reboundAngle.toFixed(1)}°`;
-        ctx.font = '600 8px ui-monospace, monospace';
-        const width = ctx.measureText(label).width;
-        ctx.fillStyle = 'rgba(5,20,16,.86)'; ctx.fillRect(p.x - width / 2 - 6, p.y - 17, width + 12, 16);
-        ctx.fillStyle = '#e6f8f1'; ctx.textAlign = 'center'; ctx.fillText(label, p.x, p.y - 6);
-      }
+    note(ctx, point, label) {
+      const p = this.renderer.project({ x: point.x, y: 0.012, z: point.z });
+      if (!p) return;
+      ctx.save(); ctx.font = '10px system-ui, sans-serif'; ctx.fillStyle = 'rgba(232, 246, 240, .82)';
+      ctx.shadowColor = 'rgba(0, 0, 0, .7)'; ctx.shadowBlur = 3;
+      ctx.fillText(label, p.x + 5, p.y - 3);
       ctx.restore();
     }
 
-    drawWorldPath(ctx, path) {
-      let started = false; ctx.beginPath();
-      for (const point of path) {
-        if (point.pocketed) break;
-        const screen = this.renderer.project({ x: point.x, y: Math.max(0, point.y || 0) + 0.009, z: point.z });
-        if (!screen) continue;
-        if (!started) { ctx.moveTo(screen.x, screen.y); started = true; } else ctx.lineTo(screen.x, screen.y);
-      }
-      if (started) ctx.stroke();
+    // The straight line of aim, for comparison with the squirted path.
+    originalLineEnd() {
+      return V2.add(this.world.getCueBall().pos, V2.scale(this.aimDirection, 0.48));
     }
 
-    drawPathDots(ctx, path, color) {
-      ctx.fillStyle = color;
-      for (let i = 18; i < path.length; i += 28) {
-        if (path[i].pocketed) break;
-        const p = this.renderer.project({ x: path[i].x, y: Math.max(0, path[i].y || 0) + 0.012, z: path[i].z });
-        if (!p) continue;
-        ctx.beginPath(); ctx.arc(p.x, p.y, 1.7, 0, Math.PI * 2); ctx.fill();
-      }
-    }
-
-    drawTangentGuide(ctx, contact) {
-      const tangent = V2.perp(contact.normal);
-      const cuePath = this.prediction.paths.get('cue') || [];
-      let sign = 1;
-      if (cuePath.length > 4) {
-        const last = cuePath[Math.min(cuePath.length - 1, 30)];
-        const delta = V2.sub(last, contact.ghost);
-        sign = V2.dot(delta, tangent) >= 0 ? 1 : -1;
-      }
-      const start = contact.ghost;
-      const end = V2.add(start, V2.scale(tangent, 0.31 * sign));
-      ctx.save(); ctx.strokeStyle = 'rgba(239, 249, 245, .54)'; ctx.lineWidth = 1; ctx.setLineDash([3, 5]);
-      this.screenLine(ctx, start, end, 0.012);
-      const p = this.renderer.project({ x: end.x, y: 0.012, z: end.z });
-      if (p) { ctx.fillStyle = 'rgba(235,247,243,.7)'; ctx.font = '8px sans-serif'; ctx.fillText('90° 分离线', p.x + 4, p.y - 2); }
-      ctx.restore();
+    tangentEnd(contact) {
+      const tangent = V2.perp(contact.normal), path = this.prediction.paths.get('cue') || [];
+      const past = path.length > 4 ? V2.sub(path[Math.min(path.length - 1, 30)], contact.ghost) : tangent;
+      return V2.add(contact.ghost, V2.scale(tangent, V2.dot(past, tangent) >= 0 ? 0.31 : -0.31));
     }
 
     choosePocket(ball, outgoing) {
@@ -242,18 +175,13 @@
       return best;
     }
 
-    drawPocketCorridor(ctx, contact) {
+    // Two lines that bracket the object ball's way into the pocket it is
+    // being cut towards, or none if that pocket is out of reach.
+    pocketCorridor(contact) {
       const choice = this.choosePocket(contact.ball, contact.normal);
-      if (!choice || choice.angle > 72 * Math.PI / 180 || choice.obstruction) return;
-      const perpendicular = V2.perp(choice.direction);
-      const halfWidth = Math.max(0.008, this.world.table.pocketRadius - contact.ball.radius * 0.7);
-      const startA = V2.add(contact.ball.pos, V2.scale(perpendicular, halfWidth));
-      const startB = V2.add(contact.ball.pos, V2.scale(perpendicular, -halfWidth));
-      const endA = V2.add(choice.pocket, V2.scale(perpendicular, halfWidth * 0.34));
-      const endB = V2.add(choice.pocket, V2.scale(perpendicular, -halfWidth * 0.34));
-      ctx.save(); ctx.strokeStyle = 'rgba(229,189,101,.30)'; ctx.lineWidth = 1; ctx.setLineDash([5, 6]);
-      this.screenLine(ctx, startA, endA, 0.009); this.screenLine(ctx, startB, endB, 0.009);
-      ctx.restore();
+      if (!choice || choice.angle > 72 * Math.PI / 180 || choice.obstruction) return [];
+      const across = V2.perp(choice.direction), half = Math.max(0.008, this.world.table.pocketRadius - contact.ball.radius * 0.7);
+      return [1, -1].map((side) => [V2.add(contact.ball.pos, V2.scale(across, side * half)), V2.add(choice.pocket, V2.scale(across, side * half * 0.34))]);
     }
 
     drawEffects(ctx, time) {

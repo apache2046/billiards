@@ -51,8 +51,7 @@
       const nearMouth = t.pockets.some((p) => Math.hypot(ball.pos.x - p.x, ball.pos.z - p.z)
         < Math.max(p.radiusAlong, p.radiusAcross) + 2 * R);
       if (nearMouth) return false;
-      const railCap = (t.cushionTopHeight || 0.042) + 0.017;
-      return beyond > t.railWidth || ball.posY < railCap;
+      return beyond > t.railWidth || ball.posY < t.railTopHeight;
     }
 
     removeOffTable(ball) {
@@ -146,7 +145,7 @@
     }
 
     resolvePocketLiner(ball, pocket) {
-      if (ball.posY > (this.table.cushionTopHeight || 0.042)) return;
+      if (ball.posY > this.table.cushionTopHeight) return;
       const sample = pocketCoordinates(pocket, ball.pos);
       // The upper liner is open toward the playing surface. Below the slate
       // it becomes a complete boot, which confines a falling ball naturally.

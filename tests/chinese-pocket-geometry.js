@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 require('./load.js');
 
 const { PhysicsWorld, roundedCushionContour, cushionEndExtension } = BilliardsPhysics;
-const { chineseCushionGeometry, chinesePocketGeometry } = BilliardsRenderer.geometry;
+const { cushionGeometry, cushionOutline, chinesePocketGeometry } = BilliardsRenderer.geometry;
 const world = new PhysicsWorld('chineseEight', { silent: true });
 const table = world.table, ball = world.getCueBall();
 world.balls = [ball];
@@ -15,7 +15,7 @@ const near = (actual, expected, label, tolerance = 1e-9) => assert.ok(Math.abs(a
 let contactsChecked = 0;
 for (const segment of table.cushions) {
   const contour = roundedCushionContour(table, segment);
-  const mesh = chineseCushionGeometry(table, segment);
+  const mesh = cushionGeometry(table, segment);
   for (const p of contour) {
     near(Math.hypot(p.nx, p.nz), 1, 'unit contour normal');
     ball.pos = { x: p.x + p.nx * (ball.radius - 0.00001), z: p.z + p.nz * (ball.radius - 0.00001) };
@@ -35,7 +35,7 @@ for (const segment of table.cushions) {
     assert.equal(capTriangles, 0, `${segment.id}: internal cap at the straight/arc join`);
   }
   const topVertices = mesh.positions.filter((_, i) => i % 3 === 1);
-  near(Math.max(...topVertices), table.cushionTopHeight + 0.014, 'cloth rises continuously to the backing');
+  near(Math.max(...topVertices), table.cushionBackHeight, 'cloth rises continuously to the backing');
 }
 
 assert.equal(table.jawReturns.length, 12);
@@ -139,7 +139,7 @@ function checkMesh(mesh, name) {
     }
   }
 }
-for (const segment of table.cushions) checkMesh(chineseCushionGeometry(table, segment), segment.id);
+for (const segment of table.cushions) checkMesh(cushionGeometry(table, segment), segment.id);
 for (const pocket of table.pockets) {
   const geometry = chinesePocketGeometry(table, pocket);
   for (const [name, mesh] of Object.entries(geometry)) checkMesh(mesh, `${pocket.id}/${name}`);
@@ -162,6 +162,24 @@ assert.notEqual(copy.table.jaws[0].mouthDirection.x, table.jaws[0].mouthDirectio
 for (const mode of ['eight', 'snooker']) {
   const other = new PhysicsWorld(mode, { silent: true });
   assert.equal(other.table.jawReturns.length, 0, 'Chinese geometry leaked into another table');
+  // Their cushions too are drawn where the balls meet them: a ball resting
+  // against any point of the drawn nose is in contact there, and only there.
+  const probe = other.getCueBall();
+  other.balls = [probe];
+  for (const segment of other.table.cushions) {
+    checkMesh(cushionGeometry(other.table, segment), `${mode}/${segment.id}`);
+    for (const strip of cushionOutline(other.table, segment, 0)) {
+      for (let i = 1; i < strip.length; i += 1) {
+        const a = strip[i - 1], b = strip[i], x = (a.x + b.x) / 2, z = (a.z + b.z) / 2, length = Math.hypot(b.x - a.x, b.z - a.z);
+        if (Math.max(a.depth, b.depth) > 0.036 || length < 1e-9) continue;
+        let nx = (b.z - a.z) / length, nz = -(b.x - a.x) / length;
+        if (nx * (a.nx + b.nx) + nz * (a.nz + b.nz) < 0) { nx = -nx; nz = -nz; }
+        probe.pos = { x: x + nx * (probe.radius - 0.0002), z: z + nz * (probe.radius - 0.0002) };
+        assert.ok(other.scanCushionContacts(probe).some((c) => c.nx * nx + c.nz * nz > 0.995 && c.depth > 0 && c.depth < 0.0004), `${mode}/${segment.id}: drawn cushion is not where the ball meets it`);
+        contactsChecked += 1;
+      }
+    }
+  }
 }
 
 console.log(`CueLab Chinese pocket geometry passed (${contactsChecked} visual/contact samples, 12 tangent returns, 24 rebounds, 6 brackets, meshes, clone isolation).`);

@@ -4,6 +4,7 @@
   const { V2, clamp } = global.BilliardsMath;
   const App = global.CueLab;
   const { $, $$ } = App;
+  const { drawback } = App;
   const { BilliardsRenderer } = global.BilliardsRenderer;
 
   // Hold-to-adjust keys are integrated per frame for smooth, fine control:
@@ -16,6 +17,7 @@
   const POWER_RATE = 0.20;    // power fraction per second
   const TRIM_RATE = 0.55;     // aim trim degrees per second
   const SHIFT_BOOST = 4;
+  const TURN_RATE = 0.045;    // degrees of aim per pixel, down on the shot
 
   // Pointer, keyboard and panel controls.
   class Input {
@@ -105,10 +107,7 @@
         this.updateToggleButtons(); this.savePreferences();
       });
       $('#cameraButton').addEventListener('click', () => {
-        const mode = this.renderer.toggleCamera();
-        $('#cameraButton').classList.toggle('active', mode === 'top');
-        this.updateToggleButtons();
-        this.schedulePrediction(true);
+        this.cycleView();
       });
 
       const assistMap = {
@@ -168,6 +167,7 @@
           this.renderer.cameraMode = old.cameraMode;
           this.renderer.zoom = old.zoom;
           this.renderer.orbit = old.orbit ? { ...old.orbit } : null;
+          this.renderer.setAddress(old.address);
           this.renderer.updateCamera();
           this.setPaused(this.pausedBeforeContextLoss === true);
           this.toast('渲染已恢复');
@@ -199,7 +199,7 @@
         if ($('#helpDialog').open) return; // the dialog owns the keyboard (Esc closes it natively)
         const key = event.key.toLowerCase();
         const shortcut = event.code === 'Space' || event.key === 'Escape'
-          || ADJUST_KEYS.has(key) || 'rgmxbf'.includes(key);
+          || ADJUST_KEYS.has(key) || 'rgmxbfv'.includes(key);
         if (shortcut && active && active !== document.body && typeof active.blur === 'function') active.blur();
         if (ADJUST_KEYS.has(key)) {
           this.keys.add(key);
@@ -214,6 +214,7 @@
         else if (key === 'x') this.resetAimTrim();
         else if (key === 'b') this.togglePlacement();
         else if (key === 'f') this.toggleFocus();
+        else if (key === 'v') this.cycleView();
         else if (event.key === 'Escape') this.togglePause();
       });
       window.addEventListener('keyup', (event) => {
@@ -256,7 +257,7 @@
 
     pointerDown(event) {
       if (event.button === 2) {
-        if (this.drag || this.placementDrag || this.renderer.cameraMode !== 'perspective') return;
+        if (this.drag || this.placementDrag || this.renderer.cameraMode === 'top') return;
         this.viewDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: 0 };
         this.glCanvas.setPointerCapture(event.pointerId);
         this.stage.classList.add('orbiting');
@@ -267,7 +268,7 @@
       // touch it reads as a pinch or a resting palm, so abort the charge
       // outright rather than letting the first finger's release fire.
       if (event.button !== 0 || this.viewDrag || this.drag || this.placementDrag
-        || this.world.isMoving() || this.paused) {
+        || this.world.isMoving() || this.paused || this.swing) {
         if (this.drag && event.pointerType === 'touch' && event.pointerId !== this.drag.pointerId) {
           this.finishChargeDrag(true);
         }
@@ -276,7 +277,7 @@
       this.sound.ensure();
       if (this.placement) { this.beginPlacementDrag(event); return; }
       if (this.rule.ballInHand && this.beginCueInHandDrag(event)) return;
-      this.updateAimFromPointer(event);
+      if (!this.aimsByTurning(event)) this.updateAimFromPointer(event);
       this.drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, moved: 0 };
       this.glCanvas.setPointerCapture(event.pointerId);
       this.stage.classList.add('charging');
@@ -313,18 +314,25 @@
         const pull = Math.max(0, -(dx * screenDirection.x + dy * screenDirection.z));
         this.drag.moved = Math.max(this.drag.moved, Math.hypot(dx, dy));
         this.power = clamp(0.03 + pull / 190, 0.03, 1);
-        this.pullback = this.power * 0.14;
+        this.pullback = drawback(this.power);
         this.updatePowerUI(); this.positionPowerFloat(event); this.schedulePrediction();
       } else if (!this.drag && !this.viewDrag && !this.placementDrag
         && event.pointerType !== 'touch'
-        && !this.world.isMoving() && !this.paused && !this.placement) {
+        && !this.world.isMoving() && !this.paused && !this.placement && !this.swing) {
         // Hover aiming belongs to a bare mouse/pen pointer only: while any
         // drag is live, moves from OTHER pointers must not re-aim the locked
         // charge — and on touch the only pointers that can ever reach this
         // branch are extra fingers (touch aiming happens inside the charge
         // drag itself), so touch never hover-aims at all.
-        this.updateAimFromPointer(event);
+        if (this.aimsByTurning(event)) this.turnAim(event.movementX * TURN_RATE);
+        else this.updateAimFromPointer(event);
       }
+    }
+
+    // Down on the shot the view turns with the aim, so a point under the
+    // pointer would run away from it: there the mouse turns the aim instead.
+    aimsByTurning(event) {
+      return this.renderer.cameraMode === 'player' && event.pointerType !== 'touch';
     }
 
     pointerUp(event, cancelled = false) {
@@ -354,8 +362,9 @@
 
     finishChargeDrag(cancelled) {
       const shouldShoot = !cancelled && this.drag.moved > 11;
-      this.drag = null; this.pullback = 0; this.stage.classList.remove('charging');
-      if (shouldShoot) this.shoot();
+      this.drag = null; this.stage.classList.remove('charging');
+      if (shouldShoot) this.stroke();
+      if (!this.swing) this.pullback = 0;
     }
 
     positionPowerFloat(event) {
@@ -388,19 +397,23 @@
       $$('.presets button').forEach((item) => item.classList.remove('active'));
     }
 
-    rotateAim(degrees) {
-      const radians = degrees * Math.PI / 180;
-      const c = Math.cos(radians), s = Math.sin(radians);
-      const d = this.aimDirection;
-      // Positive degrees swing the aim toward the shooter's right.
+    // Positive degrees swing the aim toward the shooter's right.
+    turnAim(degrees) {
+      const radians = degrees * Math.PI / 180, c = Math.cos(radians), s = Math.sin(radians), d = this.aimDirection;
       this.aimDirection = V2.normalize({ x: d.x * c - d.z * s, z: d.x * s + d.z * c });
+      this.schedulePrediction();
+    }
+
+    // The same as a deliberate allowance for English, kept on the read-out.
+    rotateAim(degrees) {
+      this.turnAim(degrees);
       this.aimTrim += degrees;
       this.updateHud();
       this.schedulePrediction();
     }
 
     applyKeyControls(dt) {
-      if (!this.keys.size) return;
+      if (!this.keys.size || this.swing) return;
       const has = (key) => this.keys.has(key);
       const step = dt * (this.shiftHeld ? SHIFT_BOOST : 1);
       const dTipX = (has('d') ? 1 : 0) - (has('a') ? 1 : 0);

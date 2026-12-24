@@ -6,7 +6,7 @@
   const { SoundEngine } = global.BilliardsSound;
   const { createGame } = global.BilliardsRules;
   const { ShotRecord } = global.BilliardsReferee;
-  const { clamp } = global.BilliardsMath;
+  const { clamp, lerp } = global.BilliardsMath;
   const App = global.CueLab;
   const { $, $$ } = App;
   const { BASE_STEP } = App;
@@ -50,6 +50,10 @@
       this.strokeCache = null;
       this.ballSkin = 'tv';
       this.pullback = 0;
+      this.swing = null;
+      this.follow = null;
+      this.addressed = -Infinity;
+      this.previousPoses = null;
       this.paused = false;
       this.slowMotionRate = 1;
       this.guidesEnabled = true;
@@ -60,6 +64,9 @@
       this.predictionTimer = null;
       this.lastPredictionAt = 0;
       this.actualTrails = new Map();
+      this.trailVersion = 0;
+      this.guideCache = null;
+      this.guideSerial = 0;
       this.trailFrame = 0;
       this.effects = [];
       this.undoStack = [];
@@ -104,10 +111,7 @@
       };
       const mode = params.get('mode');
       if (mode && $(`#gameMode option[value="${CSS.escape(mode)}"]`)) this.changeMode(mode);
-      if (params.get('view') === 'top') {
-        this.renderer.toggleCamera();
-        $('#cameraButton').classList.add('active');
-      }
+      if (['top', 'player'].includes(params.get('view'))) this.setView(params.get('view'), false);
       const tipX = num('tipx'), tipY = num('tipy');
       if (tipX != null || tipY != null) this.setSpin(tipX ?? 0, tipY ?? 0);
       const power = num('power');
@@ -163,6 +167,8 @@
       const rawDelta = Math.min(0.05, (time - this.lastFrameTime) / 1000 || 0);
       this.lastFrameTime = time;
       this.applyKeyControls(rawDelta);
+      this.advanceSwing(performance.now());
+      this.previousPoses = null;
       if (!this.paused) {
         this.accumulator += rawDelta * this.slowMotionRate;
         // The step shrinks with the playback rate, so a slower gear means a
@@ -176,6 +182,7 @@
         // stretch must not replay it as a backlog either.
         if (!this.world.inShot && !this.world.isMoving()) this.accumulator = 0;
         while (this.accumulator >= fixed && steps < 60) {
+          if (this.accumulator < 2 * fixed || steps === 59) this.rememberPoses();
           this.world.step(fixed);
           this.accumulator -= fixed; steps += 1; this.trailFrame += 1;
           if (this.trailsEnabled && this.trailFrame % captureEvery === 0) this.captureTrails();
@@ -194,16 +201,10 @@
       }
       // The stroke geometry only matters while the stick is on show; solving
       // it for every frame of a moving rack would be wasted work.
-      const showCue = !moving && !this.paused && !this.placement && !this.rule.pendingChoice;
-      const stroke = showCue ? this.strokeGeometry() : { elevation: this.elevation, tipX: this.tipX, tipY: this.tipY };
-      this.renderer.render(this.world, {
-        showCue,
-        aimDirection: this.aimDirection,
-        elevation: stroke.elevation,
-        pullback: this.pullback,
-        tipX: stroke.tipX,
-        tipY: stroke.tipY,
-      });
+      const addressing = !moving && !this.paused && !this.placement && !this.rule.pendingChoice && this.rule.winner == null;
+      const stroke = this.stickView(performance.now(), rawDelta, addressing), guides = this.sceneGuides(), cue = this.world.getCueBall();
+      if (addressing && !this.swing && cue && !cue.pocketed) this.renderer.setAddress({ x: cue.pos.x, z: cue.pos.z, direction: this.aimDirection });
+      this.renderer.render(this.world, { showCue: Boolean(stroke), stroke, guides, ghost: guides.ghost, poses: this.blendedPoses() });
       this.drawGuides(time);
       this.updateLiveTelemetry();
       this.updateActionUI();
@@ -211,7 +212,25 @@
       requestAnimationFrame((next) => this.frame(next));
     }
 
+    // The physics runs on its own fixed step, so a frame usually falls between
+    // two of its states.  Showing the balls in between, not at the later one,
+    // keeps fast balls moving evenly.
+    rememberPoses() {
+      this.previousPoses = new Map(this.world.balls.map((ball) => [ball.id, { x: ball.pos.x, y: ball.posY, z: ball.pos.z }]));
+    }
+
+    blendedPoses() {
+      if (!this.previousPoses) return null;
+      const t = clamp(this.accumulator / (this.slowMotionRate * BASE_STEP), 0, 1), poses = new Map();
+      this.world.balls.forEach((ball) => {
+        const from = this.previousPoses.get(ball.id);
+        if (from && !ball.pocketed) poses.set(ball.id, { x: lerp(from.x, ball.pos.x, t), y: lerp(from.y, ball.posY, t), z: lerp(from.z, ball.pos.z, t) });
+      });
+      return poses;
+    }
+
     captureTrails() {
+      this.trailVersion += 1;
       this.world.balls.forEach((ball) => {
         if (ball.pocketed || Math.hypot(ball.vel.x, ball.vel.z) < 0.008) return;
         if (!this.actualTrails.has(ball.id)) this.actualTrails.set(ball.id, []);
