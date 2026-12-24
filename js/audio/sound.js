@@ -2,135 +2,115 @@
   'use strict';
 
   const { clamp } = global.BilliardsMath;
+  const { hertzContact } = global.BilliardsPhysics;
+  const Sound = global.BilliardsSound = global.BilliardsSound || {};
 
-  // Impact sounds are modal-synthesised: each hit excites a small bank of
-  // exponentially decaying partials plus a short noise transient.  Phenolic
-  // balls ring bright and fast (2–9 kHz, ~10–30 ms), harder hits excite the
-  // upper partials more, rubber cushions thump low, and every voice is panned
-  // by where on the table it happened.  A master compressor keeps the break
-  // from clipping.
+  // Real contacts span 60 dB and more, far beyond what a laptop's speakers or
+  // a quiet room allow: pressures are drawn together before they are played.
+  const LOUDNESS = 0.62, REFERENCE = 9;   // pascals that play at full scale
+  const MOST_VOICES = 48;
+  // Straight up to 0.6, then bending towards 0.97.
+  const roundOff = (x) => { const a = Math.abs(x); return Math.sign(x) * (a < 0.6 ? a : 0.6 + 0.37 * Math.tanh((a - 0.6) / 0.37)); };
+
+  // Plays the impacts the physics reports, where they happen.
   class SoundEngine {
-    constructor() { this.context = null; this.enabled = true; this.master = null; }
+    constructor() { this.enabled = true; this.context = null; this.voices = 0; }
+
     ensure() {
       if (!this.enabled) return null;
       if (!this.context) {
-        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        const AudioContext = global.AudioContext || global.webkitAudioContext;
         if (!AudioContext) return null;
-        this.context = new AudioContext();
-        const compressor = this.context.createDynamicsCompressor();
-        compressor.threshold.value = -15;
-        compressor.knee.value = 18;
-        compressor.ratio.value = 7;
-        compressor.attack.value = 0.001;
-        compressor.release.value = 0.09;
-        this.master = this.context.createGain();
-        this.master.gain.value = 0.9;
-        this.master.connect(compressor);
-        compressor.connect(this.context.destination);
+        this.build(new AudioContext());
       }
       if (this.context.state === 'suspended') this.context.resume().catch(() => {});
       return this.context;
     }
+
+    // dry + room -> limiter -> out.  Takes any context, so a test can render
+    // the same chain offline.
+    build(context) {
+      const { sampleRate } = context;
+      this.context = context;
+      this.dry = context.createGain();
+      const limiter = context.createDynamicsCompressor(), room = context.createConvolver(), wet = context.createGain();
+      Object.entries({ threshold: -8, knee: 6, ratio: 12, attack: 0.0008, release: 0.08 }).forEach(([name, value]) => { limiter[name].value = value; });
+      const impulse = context.createBuffer(2, Math.ceil(0.75 * sampleRate), sampleRate);
+      [0, 1].forEach((channel) => impulse.copyToChannel(Sound.roomImpulse(sampleRate, Math.random, channel), channel));
+      room.normalize = false; room.buffer = impulse;
+      wet.gain.value = 0.55;
+      this.dry.connect(limiter);
+      this.dry.connect(room); room.connect(wet); wet.connect(limiter);
+      // Clicks are over before a compressor has noticed them; what is left
+      // above full scale is rounded off instead of clipped.
+      const half = context.createGain(), rounding = context.createWaveShaper();
+      half.gain.value = 0.25;
+      rounding.curve = Float32Array.from({ length: 2049 }, (_, i) => roundOff((i / 1024 - 1) * 4));
+      rounding.oversample = '2x';
+      limiter.connect(half); half.connect(rounding); rounding.connect(context.destination);
+      const loop = Sound.rollingLoop(sampleRate, Math.random), buffer = context.createBuffer(1, loop.length, sampleRate);
+      buffer.copyToChannel(loop, 0);
+      this.rolling = context.createGain(); this.rolling.gain.value = 0;
+      const source = context.createBufferSource();
+      source.buffer = buffer; source.loop = true;
+      source.connect(this.rolling); this.rolling.connect(limiter);
+      source.start();
+    }
+
     setEnabled(value) {
       this.enabled = value;
       if (value) this.ensure();
+      else if (this.rolling) this.rolling.gain.setTargetAtTime(0, this.context.currentTime, 0.02);
     }
-    voice(pan) {
-      const ctx = this.context;
-      if (!ctx.createStereoPanner) return this.master;
-      const panner = ctx.createStereoPanner();
-      panner.pan.value = clamp(pan || 0, -0.85, 0.85);
-      panner.connect(this.master);
-      return panner;
-    }
-    tone(destination, frequency, amplitude, decay, delay = 0, frequencyEnd = null) {
-      const ctx = this.context;
-      const start = ctx.currentTime + delay;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(frequency * (1 + (Math.random() - 0.5) * 0.018), start);
-      if (frequencyEnd) osc.frequency.exponentialRampToValueAtTime(frequencyEnd, start + decay * 4);
-      gain.gain.setValueAtTime(amplitude, start);
-      gain.gain.setTargetAtTime(0, start, decay);
-      osc.connect(gain);
-      gain.connect(destination);
-      osc.start(start);
-      osc.stop(start + decay * 9 + 0.03);
-    }
-    burst(destination, duration, amplitude, frequency, q, delay = 0) {
-      const ctx = this.context;
-      const start = ctx.currentTime + delay;
-      const frames = Math.max(8, Math.floor(ctx.sampleRate * duration * 3));
-      const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
-      const channel = buffer.getChannelData(0);
-      for (let i = 0; i < frames; i += 1) channel[i] = Math.random() * 2 - 1;
-      const source = ctx.createBufferSource();
+
+    // at: { pan: -1..1, gain } from the listener's point of view.
+    play(make, { pan = 0, gain = 1 } = {}) {
+      const context = this.ensure();
+      if (!context || this.voices >= MOST_VOICES) return;
+      const samples = make(context.sampleRate);
+      let peak = 0;
+      for (const v of samples) peak = Math.max(peak, Math.abs(v));
+      if (peak < 1e-4) return;
+      const buffer = context.createBuffer(1, samples.length, context.sampleRate), source = context.createBufferSource(), level = context.createGain();
+      buffer.copyToChannel(samples, 0);
       source.buffer = buffer;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = frequency;
-      filter.Q.value = q;
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(amplitude, start);
-      gain.gain.setTargetAtTime(0, start, duration / 2);
-      source.connect(filter);
-      filter.connect(gain);
-      gain.connect(destination);
-      source.start(start);
-      source.stop(start + duration * 3);
+      level.gain.value = gain * (peak / REFERENCE) ** LOUDNESS / peak;
+      source.connect(level);
+      if (context.createStereoPanner) {
+        const panner = context.createStereoPanner();
+        panner.pan.value = clamp(pan, -0.85, 0.85);
+        level.connect(panner); panner.connect(this.dry);
+      } else level.connect(this.dry);
+      this.voices += 1;
+      source.onended = () => { this.voices -= 1; };
+      source.start();
     }
-    click(kind, intensity = 0.5, pan = 0) {
-      const ctx = this.ensure();
-      if (!ctx) return;
-      const i = clamp(intensity, 0, 1);
-      const out = this.voice(pan);
-      if (kind === 'ball') {
-        // Phenolic "clack": stiff, bright, very short; velocity tilts the
-        // spectrum toward the upper partials.
-        const amp = 0.045 + 0.24 * i;
-        const bright = 0.35 + 0.65 * i;
-        this.burst(out, 0.0035, amp * 0.75, 3800, 0.8);
-        this.tone(out, 1180, amp * 0.30, 0.0065);
-        this.tone(out, 2090, amp * 0.52, 0.0050);
-        this.tone(out, 3170, amp * 0.42 * bright, 0.0040);
-        this.tone(out, 4640, amp * 0.30 * bright, 0.0031);
-        this.tone(out, 6300, amp * 0.20 * bright * bright, 0.0025);
-        this.tone(out, 8600, amp * 0.12 * bright * bright, 0.0019);
-      } else if (kind === 'rail') {
-        // Rubber cushion: soft low thump with a hint of cloth hiss.
-        const amp = 0.05 + 0.20 * i;
-        this.burst(out, 0.008, amp * 0.30, 950, 1.1);
-        this.tone(out, 118, amp * 0.85, 0.030);
-        this.tone(out, 208, amp * 0.60, 0.021);
-        this.tone(out, 385, amp * 0.34, 0.014);
-        this.tone(out, 760, amp * 0.16, 0.008);
-      } else if (kind === 'cue') {
-        // Leather tip on the ball: a dry mid "tock".
-        const amp = 0.05 + 0.20 * i;
-        this.burst(out, 0.003, amp * 0.5, 2300, 1.2);
-        this.tone(out, 640, amp * 0.28, 0.010);
-        this.tone(out, 1320, amp * 0.45, 0.0065);
-        this.tone(out, 2540, amp * 0.30, 0.0045);
-        this.tone(out, 4150, amp * 0.14, 0.0032);
-      } else if (kind === 'miscue') {
-        // Tip skidding off the ball: scratchy, no clean ring.
-        const amp = 0.10 + 0.14 * i;
-        this.burst(out, 0.030, amp * 0.9, 1500, 0.5);
-        this.burst(out, 0.055, amp * 0.5, 620, 0.7, 0.012);
-        this.tone(out, 340, amp * 0.30, 0.030);
-      } else if (kind === 'pocket') {
-        // Drop into the liner: leather flump, falling pitch, then the ball
-        // knocking about in the pocket.
-        const amp = 0.09 + 0.24 * i;
-        this.burst(out, 0.045, amp * 0.55, 330, 0.6);
-        this.tone(out, 168, amp * 0.8, 0.05, 0, 76);
-        this.tone(out, 1750, amp * 0.16, 0.004, 0.055);
-        this.tone(out, 2300, amp * 0.10, 0.003, 0.118);
-        this.burst(out, 0.02, amp * 0.2, 700, 0.9, 0.055);
-      }
+
+    ballHit(a, b, speed, restitution, at) {
+      if (speed < 0.015) return;
+      const duration = hertzContact(a, b, restitution).duration(speed), radius = (a.radius + b.radius) / 2;
+      this.play((rate) => Sound.ballClick({ speed, duration, radius, restitution, facing: 0.35 + 0.6 * Math.random(), rate }), at);
+    }
+
+    cueHit(speed, tip, miscue, at) { this.play((rate) => Sound.cueTock({ speed, tip, miscue, rate }), at); }
+
+    railHit(speed, contactTime, at) {
+      if (speed > 0.03) this.play((rate) => Sound.railThud({ speed, contactTime, rate }), at);
+    }
+
+    pocketed(speed, crowd, slow, at) { this.play((rate) => Sound.pocketDrop({ speed, crowd, fall: 0.17 / slow, rate }), at); }
+
+    dropped(slow, at) { this.play((rate) => Sound.floorDrop({ fall: 0.42 / slow, rate }), at); }
+
+    // Called every frame with the summed squared speed of the rolling balls.
+    roll(energy) {
+      if (!this.rolling) return;
+      const level = this.enabled ? 0.030 * clamp(energy / 6, 0, 1) ** 0.6 : 0;
+      if (Math.abs(level - (this.rollLevel || 0)) < 1e-5) return;
+      this.rollLevel = level;
+      this.rolling.gain.setTargetAtTime(level, this.context.currentTime, 0.06);
     }
   }
 
-  global.BilliardsSound = { SoundEngine };
+  Object.assign(Sound, { SoundEngine });
 })(window);

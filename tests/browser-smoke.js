@@ -95,7 +95,7 @@ const timeout = Number(process.env.CUELAB_TEST_TIMEOUT) || 15000;
       app.turnAim(5); await frames(() => line() < 1e-6);
       const trimmed = line();
       // A shot from somewhere else is walked to, not cut to.
-      app.turnAim(70); await frames(() => r.turn || r.softwareRenderer);
+      app.turnAim(70); await frames(() => r.address.direction.x === app.aimDirection.x);
       const walked = Boolean(r.turn) || r.softwareRenderer;
       await frames(() => !r.turn);
       const after = Math.max(trimmed, line()), eye = r.cameraPosition.y;

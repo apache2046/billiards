@@ -206,6 +206,7 @@
       if (addressing && !this.swing && cue && !cue.pocketed) this.renderer.setAddress({ x: cue.pos.x, z: cue.pos.z, direction: this.aimDirection });
       this.renderer.render(this.world, { showCue: Boolean(stroke), stroke, guides, ghost: guides.ghost, poses: this.blendedPoses() });
       this.drawGuides(time);
+      this.sound.roll(moving && !this.paused ? this.world.balls.reduce((sum, b) => sum + (b.pocketed || b.posY > 0 ? 0 : b.vel.x ** 2 + b.vel.z ** 2), 0) * this.slowMotionRate : 0);
       this.updateLiveTelemetry();
       this.updateActionUI();
       this.updateFps(time);

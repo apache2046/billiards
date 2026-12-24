@@ -85,30 +85,39 @@
 
     handlePhysicsEvent(event) {
       this.shotRecord.observe(event);
-      const pan = event.position ? clamp(event.position.x / (this.world.table.width / 2), -1, 1) * 0.7 : 0;
+      const { sound, world } = this, at = event.position && this.heardAt(event.position);
       if (event.type === 'cue') {
-        this.sound.click(event.miscue ? 'miscue' : 'cue', event.miscue ? clamp(event.speed / 4, 0.3, 1) : clamp(event.speed / 6, 0.15, 1), pan);
+        sound.cueHit(event.speed, event.tipType, event.miscue, at);
         if (event.miscue) this.toast('疵杆！击点超出皮头摩擦极限，动量与旋转大量损失');
         this.addEffect(event.position, 'cue', event.speed);
       } else if (event.type === 'ball-ball') {
-        this.sound.click('ball', clamp(event.speed / 4, 0.1, 1), pan);
+        sound.ballHit(world.getBall(event.aId), world.getBall(event.bId), event.speed, world.params.restitutionBall, at);
         this.addEffect(event.position, 'ball', event.speed);
       } else if (event.type === 'cushion') {
-        this.sound.click('rail', clamp(event.speed / 4, 0.08, 0.85), pan);
+        sound.railHit(event.speed, event.contactTime, at);
         this.addEffect(event.position, 'rail', event.speed);
         if (event.ballId === 'cue') {
           $('#statusText').textContent = `${this.railEffectLabel(event)} · 入 ${event.incidentAngle.toFixed(1)}° → 出 ${event.reboundAngle.toFixed(1)}° · 胶边压缩 ${(event.compression * 1000).toFixed(1)} mm`;
         }
       } else if (event.type === 'pocket') {
-        this.sound.click('pocket', clamp(event.speed / 3, 0.2, 1), pan);
+        const crowd = world.balls.filter((ball) => ball.pocketed && ball.pocketId === event.pocketId && ball.id !== event.ballId).length;
+        sound.pocketed(event.speed, crowd, this.slowMotionRate, at);
         this.addEffect(event.position, 'pocket', event.speed);
       } else if (event.type === 'offTable') {
-        this.sound.click('rail', 0.5, pan);
-        const ball = this.world.getBall(event.ballId);
+        sound.dropped(this.slowMotionRate, at);
+        const ball = world.getBall(event.ballId);
         this.toast(`${event.ballId === 'cue' ? '母球' : ball?.number != null ? `${ball.number} 号球` : ball?.label || event.ballId}飞出台面`);
       } else if (event.type === 'settled') {
         this.pendingSettle = true;
       }
+    }
+
+    // Where the player hears something on the table: left and right as the
+    // current view shows it, and a little quieter further away.
+    heardAt(position) {
+      const { renderer } = this, screen = renderer.project({ x: position.x, y: 0.03, z: position.z }), eye = renderer.cameraPosition;
+      const away = renderer.cameraMode === 'player' ? Math.hypot(position.x - eye.x, eye.y, position.z - eye.z) : 1.8;
+      return { pan: screen ? (screen.x / renderer.cssWidth * 2 - 1) * 0.7 : 0, gain: clamp((1.8 / Math.max(away, 0.6)) ** 0.5, 0.6, 1.4) };
     }
 
     addEffect(position, type, strength) {
