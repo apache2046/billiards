@@ -174,6 +174,25 @@
     return { meshes, parts, cloth, wood };
   }
 
+  // Potted balls stay in the net or boot until somebody takes them out: the
+  // first lies at the bottom, the next ones lean on it left and right.  After
+  // four the pocket is full to the slate and the rest are taken as removed.
+  // Returns Map(id -> { x, y, z }), y being the ball's centre.
+  function pocketNest(world) {
+    const nest = new Map();
+    world.table.pockets.forEach((pocket) => {
+      const inside = world.balls.filter((ball) => ball.pocketed && ball.pocketId === pocket.id).sort((a, b) => a.pottedAt - b.pottedAt);
+      let height = 0, before = 0;
+      inside.slice(0, 4).forEach((ball, k) => {
+        const R = ball.radius, side = k === 0 ? 0 : (k % 2 ? 1 : -1) * (pocket.radiusAlong * 0.88 - R);
+        height = k === 0 ? 0.004 - pocket.depth + R : height + Math.sqrt(4 * R * R - (side - before) ** 2);
+        before = side;
+        nest.set(ball.id, { x: pocket.x + pocket.outward.x * side, y: height, z: pocket.z + pocket.outward.z * side });
+      });
+    });
+    return nest;
+  }
+
   // The canopy's housing and its lit diffusers, only in shot from below: from
   // the broadcast angle the camera looks down past it.
   function canopyParts(lamp) {
@@ -243,5 +262,5 @@
   }
 
   Render.CARPET = [0.040, 0.047, 0.060];
-  Object.assign(Render, { SHARED_MESHES, tableModel, canopyParts, stickPose, stickParts, clampZoom: (zoom) => clamp(zoom, 0.45, 1.75) });
+  Object.assign(Render, { SHARED_MESHES, tableModel, pocketNest, canopyParts, stickPose, stickParts, clampZoom: (zoom) => clamp(zoom, 0.45, 1.75) });
 })(window);

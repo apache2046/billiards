@@ -32,7 +32,7 @@
     ['uWood', 'vec4'],
     ['uCarpet', 'vec4'],
     ['uGrid', 'vec4'],                // occluder grid: origin x z, cells per metre
-    ['uCount', 'vec4'],               // balls, slot of the cue ball
+    ['uCount', 'vec4'],               // balls, slot of the cue ball, how fast pockets darken
     ['uBall', 'vec4', MAX_BALLS],     // centre, radius
     ['uBallBody', 'vec4', MAX_BALLS], // colour; sine of the stripe edge's latitude, < 0 for caps
     ['uBallBand', 'vec4', MAX_BALLS], // ivory; layer of its marks, -1 for none
@@ -395,6 +395,7 @@
         float shine = again.y > 0.0 ? panels(onLampPlane(q, again), vec2(0.05)) * uLamp.y * 0.05 : 0.0;
         return paint * light + shine;
       }
+      if (p.y < -0.02 && r.y < 0.35) return uCloth.rgb * 0.05;   // down in a pocket
       if (r.y > 0.0) {
         vec2 q = onLampPlane(p, r), w = pixel + 0.008;
         vec3 sky = mix(hallRadiance(r), vec3(uLamp.y * 0.35), hallPanels(q, w));

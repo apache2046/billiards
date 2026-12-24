@@ -1,13 +1,13 @@
 (function (global) {
   'use strict';
 
-  const { Mat4 } = global.BilliardsMath;
+  const { Mat4, clamp, lerp } = global.BilliardsMath;
   const { snookerSpots } = global.BilliardsPhysics;
   const Render = global.BilliardsRenderer = global.BilliardsRenderer || {};
   const {
     createPrograms, createMesh, UniformBlock, FRAME, MAX_BALLS, HALL, CARPET, SHARED_MESHES, geometry,
     surfaceSources, lineSources, bakeMaps, BallMarks, GuideLines, OccluderGrid, Post,
-    lampRig, tableModel, canopyParts, stickPose, stickParts, cameraPose, blendPoses, cameraMatrices, clampZoom,
+    lampRig, tableModel, pocketNest, canopyParts, stickPose, stickParts, cameraPose, blendPoses, cameraMatrices, clampZoom,
     linearRgb, ballLook, cueMarkAxes,
   } = Render;
 
@@ -298,7 +298,8 @@
       });
       const shown = [...still, ...moving];
       this.marks.refresh();
-      frame.set('uCount', [shown.length, cueSlot, 0, 0]);
+      // Nets let the light through, leather boots hardly any.
+      frame.set('uCount', [shown.length, cueSlot, t.style === 'pool' ? 17 : 8.5, 0]);
       frame.set('uCueInk', [...linearRgb(ballStyle === 'palladium' ? '#1a181b' : '#b3332c'), 1]);
       cueMarkAxes(ballStyle).forEach((axis, i) => frame.set('uCueAxis', [...axis, 0], i));
       frame.set('uCueTip', cue ? [cue.tip.x, cue.tip.y, cue.tip.z, cue.tipRadius] : [0, 0, 0, 0]);
@@ -314,12 +315,19 @@
     // film camera's.  A streaked ball is placed half way along its path.
     expose(world, poses) {
       const still = [], moving = [], now = performance.now(), last = this.exposure;
-      const gap = last && this.post.hdr ? now - last.time : Infinity, seen = new Map();
+      const gap = last && this.post.hdr ? now - last.time : Infinity, seen = new Map(), nest = pocketNest(world);
       for (const ball of world.balls) {
         if (still.length + moving.length >= MAX_BALLS) break;
-        if (ball.pocketed && (!ball.sinkTarget || ball.sinkDepth >= 0.22)) continue;
+        const rest = nest.get(ball.id);
+        if (ball.pocketed && !rest && (!ball.sinkTarget || ball.sinkDepth >= 0.22)) continue;
         const p = poses?.get(ball.id) || ball.pos, radius = ball.radius;
-        const end = { x: p.x, y: radius + (p.y ?? ball.posY ?? 0), z: p.z }, before = gap < 60 && last.seen.get(ball.id);
+        const end = { x: p.x, y: radius + (p.y ?? ball.posY ?? 0), z: p.z };
+        if (rest) {
+          // On its way down it settles into its place on the pile.
+          const t = clamp(ball.sinkDepth / (radius - rest.y), 0, 1);
+          Object.assign(end, { x: lerp(end.x, rest.x, t * t), y: Math.max(end.y, rest.y), z: lerp(end.z, rest.z, t * t) });
+        }
+        const before = gap < 60 && last.seen.get(ball.id);
         seen.set(ball.id, { ...end, time: world.time });
         const step = before ? Math.hypot(end.x - before.x, end.y - before.y, end.z - before.z) : 0;
         if (step < 0.4 * radius || step > 0.6) { still.push({ ball, ...end, radius }); continue; }

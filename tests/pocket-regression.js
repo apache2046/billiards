@@ -134,6 +134,23 @@ for (const mode of ['chineseEight', 'eight', 'snooker']) {
   assert.ok(Math.abs(ball.vel.x + ball.omega.z * ball.radius) < 1e-10);
 }
 
+// Potted balls are shown lying in their pocket: apart from one another,
+// inside the opening, below the slate, and at most four deep.
+for (const mode of ['chineseEight', 'nine', 'snooker']) {
+  const world = new PhysicsWorld(mode, { silent: true }), { pocketNest } = BilliardsRenderer;
+  for (const pocket of world.table.pockets) {
+    const balls = world.balls.slice(1, 7), R = world.params.radius;
+    balls.forEach((ball, i) => { world.time = 10 - i; world.captureBall(ball, pocket); });
+    const nest = pocketNest(world), places = [...nest.values()];
+    assert.deepEqual([...nest.keys()], balls.slice(2).reverse().map((ball) => ball.id), 'the pile is not in the order the balls went down');
+    places.forEach((p, i) => {
+      assert.ok(p.y < 0 && p.y > R - pocket.depth && pocketCoordinates(pocket, p).norm < 1, `${mode}/${pocket.id}: ball ${i} does not lie in the pocket`);
+      places.slice(0, i).forEach((q) => assert.ok(Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) > 2 * R - 1e-9, `${mode}/${pocket.id}: balls overlap in the pocket`));
+    });
+    balls.forEach((ball) => { ball.pocketed = false; ball.pocketId = null; });
+  }
+}
+
 // The ellipse used by the shader and physics has the same shelf front, and
 // all new visible mesh triangles agree with their declared face normals.
 {

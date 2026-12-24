@@ -68,6 +68,7 @@
     captureBall(ball, pocket) {
       ball.pocketed = true;
       ball.pocketId = pocket.id;
+      ball.pottedAt = this.time;
       ball.sinkTime = 0;
       ball.sinkDepth = Math.max(0, -ball.posY);
       ball.pocketFall = null;

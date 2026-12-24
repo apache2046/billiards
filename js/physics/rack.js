@@ -45,6 +45,7 @@
       state: 'stationary',
       pocketed: false,
       pocketId: null,
+      pottedAt: 0,
       sinkTime: 0,
       sinkDepth: 0,
       sinkTarget: null,

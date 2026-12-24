@@ -157,7 +157,7 @@
       float f = 0.05 + 0.95 * fresnel(n, v);
       colour = mix(colour, ballMirror(p, r, pixel, vBall), f);
       // A falling ball loses the canopy as the pocket closes over it.
-      present(colour * exp(min(p.y, 0.0) * 22.0), 1.0);
+      present(colour * exp(min(p.y, 0.0) * uCount.z), 1.0);
     }`,
 
     // The same ball averaged over the exposure: along each view ray it is
