@@ -66,6 +66,8 @@
           </div>
         </div>
 
+        <button id="pushOutToggle" class="outline-button push-out" type="button" aria-pressed="false" title="开球后的第一杆可以推球：不要求先碰最小号，也不要求碰库" hidden>宣布推球</button>
+
         <div class="stage-metrics glass-panel">
           <div><small>首碰</small><strong id="firstHitMetric">—</strong></div>
           <i></i>
@@ -131,12 +133,8 @@
 
         <div class="rule-choice glass-panel" id="ruleChoice" role="group" aria-labelledby="ruleChoiceTitle" tabindex="-1" hidden>
           <strong id="ruleChoiceTitle">非法开球</strong>
-          <p id="ruleChoiceText">开球后没有进球，碰库的目标球不足 4 颗。</p>
-          <div class="rule-choice-actions">
-            <button type="button" class="outline-button" id="ruleChoiceSelf" data-choice="rebreak-self">对手重新开球</button>
-            <button type="button" class="outline-button" id="ruleChoiceBreaker" data-choice="rebreak-breaker">开球方再开一次</button>
-            <button type="button" class="outline-button" id="ruleChoiceAccept" data-choice="accept">自由球接着打</button>
-          </div>
+          <p id="ruleChoiceText"></p>
+          <div class="rule-choice-actions" id="ruleChoiceActions"></div>
         </div>
 
         <div class="ball-tray glass-panel" id="ballTray" hidden>
@@ -364,8 +362,18 @@
   <script src="js/physics/pocket-contact.js"></script>
   <script src="js/physics/prediction.js"></script>
   <script src="js/physics/world.js"></script>
-  <script src="js/drills.js"></script>
+  <script src="js/game/rules.js"></script>
+  <script src="js/game/referee.js"></script>
+  <script src="js/game/drills.js"></script>
+  <script src="js/game/stroke-geometry.js"></script>
   <script src="js/renderer.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/audio/sound.js"></script>
+  <script src="js/app/shared.js"></script>
+  <script src="js/app/input.js"></script>
+  <script src="js/app/layout.js"></script>
+  <script src="js/app/play.js"></script>
+  <script src="js/app/guides.js"></script>
+  <script src="js/app/panel.js"></script>
+  <script src="js/app/main.js"></script>
 </body>
 </html>

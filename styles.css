@@ -120,6 +120,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .rule-choice p { margin: 0; font-size: 12px; line-height: 1.6; color: #c9dcd3; }
 .rule-choice-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .rule-choice-actions button { flex: 1 1 140px; }
+.push-out { position: absolute; z-index: 6; top: 74px; left: 44px; background: #141e1fd9; }
+.push-out[aria-pressed="true"] { color: var(--gold); border-color: #d2b68280; background: #d2b6821f; }
 .tray-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
 .tray-head > span { color: var(--gold); font-size: 9px; font-weight: 700; letter-spacing: .08em; }
 .tray-chips { display: flex; flex-wrap: wrap; gap: 6px; }

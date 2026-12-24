@@ -8,15 +8,20 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.CUELAB_PLAYWRIGHT_PATH || 'playwright');
 const url = process.env.CUELAB_TEST_URL || 'http://localhost:8080';
+// Software GL runs anywhere and exercises the renderer's fallback path.  Set
+// CUELAB_TEST_GL=metal (or d3d11, gl) to test the full pipeline on a real GPU,
+// and CUELAB_TEST_TIMEOUT (ms) on a machine that is busy with something else.
+const angle = process.env.CUELAB_TEST_GL || 'swiftshader';
+const timeout = Number(process.env.CUELAB_TEST_TIMEOUT) || 15000;
 
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CUELAB_CHROME_PATH || undefined,
-    headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] });
+    headless: true, args: ['--no-sandbox', `--use-angle=${angle}`, '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] });
   const screenshots = fs.mkdtempSync(path.join(os.tmpdir(), 'cuelab-browser-'));
   const errors = [];
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 980 } });
-    page.setDefaultTimeout(15000);
+    page.setDefaultTimeout(timeout);
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(url);
     await page.waitForFunction(() => window.cueLab?.renderer?.lastRenderSignature);
@@ -167,7 +172,7 @@ const url = process.env.CUELAB_TEST_URL || 'http://localhost:8080';
     // Space moves focus to the panel, never onto an option it would press.
     await page.keyboard.press('Space'); await page.keyboard.press('Space');
     assert.ok(await page.evaluate(() => Boolean(cueLab.rule.pendingChoice)), 'Space picked an illegal-break option');
-    await page.locator('#ruleChoiceAccept').click();
+    await page.locator('[data-choice="accept"]').click();
     assert.deepEqual(await page.evaluate(() => [cueLab.rule.currentPlayer, cueLab.rule.ballInHand]), [1, 'table']);
     // Ball in hand: pressing on the cue ball picks it up and places it, it
     // does not stroke a shot.
