@@ -72,16 +72,33 @@
   class Post {
     constructor(gl, allowHdr) {
       this.gl = gl;
-      this.hdr = Boolean(allowHdr && gl.getExtension('EXT_color_buffer_float'));
+      // Some phones only render to half floats; some drivers advertise what
+      // they then cannot complete.  Try it on a few pixels before relying on it.
+      const floats = allowHdr && (gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+      this.hdr = Boolean(floats && this.samplesFor(gl.RGBA16F));
       const internal = this.hdr ? gl.RGBA16F : gl.RGBA8;
-      const samples = gl.getInternalformatParameter(gl.RENDERBUFFER, internal, gl.SAMPLES);
-      this.maxSamples = samples && samples.length ? Math.max(...samples.filter((n) => n <= 4), 1) : 1;
+      this.maxSamples = this.samplesFor(internal) || 1;
       this.programs = createPrograms(gl, Object.fromEntries(Object.entries(SOURCES).map(([name, fragment]) => [name, { vertex: SCREEN_VERTEX, fragment }])));
       const colour = { internal, format: gl.RGBA, type: this.hdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE };
       this.scene = new MultisampleTarget(gl, internal, this.maxSamples);
       this.resolved = new ColourTarget(gl, colour);
       this.glow = this.hdr ? Array.from({ length: 5 }, () => new ColourTarget(gl, colour)) : [];
       this.vao = gl.createVertexArray();
+    }
+
+    // The most samples up to four that a scene buffer of this format really
+    // supports; 0 if it cannot be drawn to at all.
+    samplesFor(internal) {
+      const { gl } = this, offered = gl.getInternalformatParameter(gl.RENDERBUFFER, internal, gl.SAMPLES) || [];
+      for (const samples of [...offered, 0].filter((n) => n <= 4).sort((a, b) => b - a)) {
+        const probe = new MultisampleTarget(gl, internal, samples);
+        probe.resize(4, 4);
+        const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.deleteFramebuffer(probe.framebuffer); gl.deleteRenderbuffer(probe.colour); gl.deleteRenderbuffer(probe.depth);
+        if (complete) return Math.max(samples, 1);
+      }
+      return 0;
     }
 
     begin(width, height) {

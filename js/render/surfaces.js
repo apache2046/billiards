@@ -284,11 +284,11 @@
       if (uFinish.z > 0.5) { uv = vec2(p.y, p.x + p.z); ux = vec2(qx.y, qx.x + qx.z); uy = vec2(qy.y, qy.x + qy.z); }
       vec4 grain = textureGrad(uDetail, uv * scale + shift, ux * scale, uy * scale);
       vec3 albedo = mix(uTint.rgb * vec3(0.42, 0.34, 0.30), uTint.rgb * vec3(1.55, 1.45, 1.35), grain.r) * (1.0 - 0.55 * grain.g);
-      bool joint = a.y > 0.6 && past.x > 0.0 && past.y > 0.0;
-      if (joint) albedo *= mix(0.35, 1.0, smoothstep(0.0, 0.0007 + 0.7 * fwidth(mitre), abs(mitre)));
+      float jointWidth = 0.0007 + 0.7 * fwidth(mitre);
+      if (a.y > 0.6 && past.x > 0.0 && past.y > 0.0) albedo *= mix(0.35, 1.0, smoothstep(0.0, jointWidth, abs(mitre)));
 
       float pearl = 0.0;
-      if (uFinish.y > 0.5 && a.y > 0.6) {
+      if (uFinish.y > 0.5) {
         // Sights at every eighth of the long rails and quarter of the short
         // ones, none where a pocket is.
         vec2 pitch = vec2(uBed.x / 4.0, uBed.y / 2.0), nearestSight = round(p.xz / pitch);
@@ -296,7 +296,7 @@
         vec2 d = past.y > past.x ? vec2(p.x - nearestSight.x * pitch.x, past.y - middle) : vec2(p.z - nearestSight.y * pitch.y, past.x - middle);
         bool there = past.y > past.x ? nearestSight.x != 0.0 && abs(nearestSight.x) < 4.0 : abs(nearestSight.y) < 2.0;
         float shape = abs(d.x) + abs(d.y) * 0.62 - 0.0072;
-        if (there) pearl = 1.0 - smoothstep(-0.7, 0.7, shape / max(fwidth(shape), 1e-6));
+        pearl = (1.0 - smoothstep(-0.7, 0.7, shape / max(fwidth(shape), 1e-6))) * (there && a.y > 0.6 ? 1.0 : 0.0);
       }
       vec3 r = reflect(-v, bump(n, vec2(0.0, (grain.r - 0.5) * 0.010 + grain.g * 0.02)));
       vec2 pixel = 0.5 * fwidth(onLampPlane(p, r));
