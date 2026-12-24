@@ -131,13 +131,15 @@
       const p = this.renderer.project(point);
       if (!p) return;
       ctx.save(); ctx.font = '600 11px ui-monospace, monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      const width = ctx.measureText(label).width + 14;
+      const width = ctx.measureText(label).width + 14, screen = this.renderer.cssWidth;
+      // Near the edge of a phone's screen the label moves in to stay readable.
+      const x = p.x > 0 && p.x < screen ? clamp(p.x, width / 2 + 5, screen - width / 2 - 5) : p.x;
       ctx.fillStyle = 'rgba(8, 16, 15, .78)';
       ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(p.x - width / 2, p.y - lift - 9, width, 18, 5);
-      else ctx.rect(p.x - width / 2, p.y - lift - 9, width, 18);
+      if (ctx.roundRect) ctx.roundRect(x - width / 2, p.y - lift - 9, width, 18, 5);
+      else ctx.rect(x - width / 2, p.y - lift - 9, width, 18);
       ctx.fill();
-      ctx.fillStyle = '#e4f7ef'; ctx.fillText(label, p.x, p.y - lift + 0.5);
+      ctx.fillStyle = '#e4f7ef'; ctx.fillText(label, x, p.y - lift + 0.5);
       ctx.restore();
     }
 

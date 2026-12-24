@@ -132,6 +132,17 @@ for (const view of ['perspective', 'top', 'player']) {
   app.setView('perspective', false);
 }
 
+{
+  // A label at the edge of the screen moves in to be read in full; one whose
+  // ball is out of sight stays out of sight.
+  const { renderer } = app, ctx = $('#overlay').getContext(), drawn = [];
+  ctx.fillText = (text, x) => drawn.push(x);
+  for (const x of [3, 600, renderer.cssWidth - 3, -80]) { renderer.project = () => ({ x, y: 100 }); app.tag(ctx, {}, 10, '自由球'); }
+  delete renderer.project; ctx.fillText = () => {};
+  const half = (50 + 14) / 2;
+  assert.ok(drawn[0] >= half && drawn[1] === 600 && drawn[2] <= renderer.cssWidth - half && drawn[3] === -80, `labels at ${drawn}`);
+}
+
 // ---- The loop, the picture and the sound
 {
   // An older browser lacks roundRect; one bad frame must not stop the game.
