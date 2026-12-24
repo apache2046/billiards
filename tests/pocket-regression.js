@@ -148,6 +148,26 @@ for (const mode of ['chineseEight', 'eight', 'snooker']) {
   assert.equal(touches.length, 1, `a ball leaning on the rail was reported ${touches.length} times`);
   assert.ok(!touches[0].frozen && world.table.cushions.some((segment) => segment.id === touches[0].cushionId));
 
+  // It leaves the rail and comes back: that is a second time.  Lying off the
+  // rail when a stroke begins it has to reach it anew; lying against it, it
+  // has not been driven there.
+  const nose = world.table.height / 2 - ball.radius;
+  const drift = (gap) => {
+    heard.length = 0;
+    Object.assign(ball, { pos: { x: 0.4, z: nose - gap }, vel: { x: 0.1, z: 0.004 }, omega: { x: 0.004 / ball.radius, y: 0, z: -0.1 / ball.radius }, state: 'rolling' });
+    for (let i = 0; i < 300; i += 1) world.step(0.001);
+    return heard.filter((event) => event.type === 'railTouch').map((event) => event.frozen);
+  };
+  ball.pos.z = nose - 0.005; ball.vel.x = 0.01; world.step(0.001);
+  assert.deepEqual(drift(0.0002), [false], 'a second visit to the rail went unnoticed');
+  for (const [gap, frozen] of [[0.001, false], [0, true]]) {
+    Object.assign(ball, { pos: { x: 0.4, z: nose - gap }, vel: { x: 0, z: 0 }, omega: { x: 0, y: 0, z: 0 }, state: 'stationary' });
+    Object.assign(cue, { pos: { x: -1, z: 0 }, vel: { x: 0, z: 0 }, omega: { x: 0, y: 0, z: 0 }, state: 'stationary' });
+    world.strike({ direction: { x: -1, z: 0.3 }, speed: 0.3, tipX: 0, tipY: 0, elevation: 0 });
+    assert.deepEqual(drift(gap ? 0.0002 : 0), [frozen], `${gap * 1000} mm off the rail when the stroke began`);
+  }
+  world.balls.forEach((b) => Object.assign(b, { vel: { x: 0, z: 0 }, omega: { x: 0, y: 0, z: 0 }, state: 'stationary' }));
+
   heard.length = 0;
   cue.pos = { x: ball.pos.x - 2 * ball.radius - 0.01, z: ball.pos.z - 0.2 }; ball.pos.z -= 0.2;
   world.reportCollision({ a: cue, b: ball, closing: 0.1, impulse: 0, nx: 1, ny: 0, nz: 0 }, world.time);

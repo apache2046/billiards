@@ -54,6 +54,7 @@ const grouped = (mode = 'chineseEight') => ({ ...open(mode), groups: ['solid', '
   const foul = shot(full, { first: null, railAfterContact: false });
   const cbsa = play(createGame('chineseEight'), foul), wpa = play(createGame('eight'), foul), scratch = play(createGame('eight'), { ...foul, cuePotted: true });
   assert.deepEqual([cbsa, wpa, scratch].map((r) => [r.lift, r.game.mayStay]), [[true, false], [false, true], [true, false]]);
+  assert.equal(play(wpa.game, shot(full, { first: 1 })).game.mayStay, false, 'the choice of position outlives the stroke');
 }
 {
   // An open table: CBSA wants the group struck first, WPA any legal pot.
@@ -196,6 +197,9 @@ const on = (snookerExpected, extra = {}) => ({ ...createGame('snooker'), ballInH
   r = play(createPractice('snooker', some), shot(some, { first: 'yellow', potted: ['yellow'] }));
   assert.equal(r.game.snookerExpected, 'blue');
   assert.equal(play(r.game, shot([colour('blue')], { first: 'blue', potted: ['blue'] })).game.winner, 0, 'an empty table ends the frame');
+  assert.equal(play(createPractice('snooker', reds(3)), shot(reds(3), { first: 'red1', potted: ['red1'] })).game.snookerExpected, 'red', 'no colours on the table, but one is on');
+  // The colour that follows the last red comes back and is the first to clear.
+  assert.equal(play(on('color'), shot(colours, { first: 'yellow', potted: ['yellow'] })).game.snookerExpected, 'yellow');
 }
 
 // ---- The referee on a real table
@@ -268,6 +272,11 @@ for (const mode of ['chineseEight', 'nine']) {
   const quiet = new ShotRecord();
   [contact, { type: 'railTouch', ballId: '3', cushionId: 'right', position: { x: 1, z: 0 } }].forEach((e) => quiet.observe(e));
   assert.deepEqual([quiet.railAfterContact, quiet.railBalls], [true, ['3']]);
+  // The cue ball's own quiet touch has no angles to show and turns nothing back.
+  quiet.observe({ type: 'railTouch', ballId: 'cue', cushionId: 'right', position: { x: 1.2, z: 0 } });
+  assert.deepEqual([quiet.cueRail, quiet.cueReach], [null, -Infinity]);
+  // Played from where it lies (WPA), a ball behind the line may be hit.
+  game.mayStay = true; assert.equal(judgeAt(line - 0.1, [contact]), false); game.mayStay = false;
   // Contacts may be reported out of order: the first to begin counts.
   const record = new ShotRecord();
   record.observe({ ...contact, bId: '5', touchTime: 2 }); record.observe(contact);

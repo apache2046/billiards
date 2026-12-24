@@ -103,7 +103,7 @@ const timeout = Number(process.env.CUELAB_TEST_TIMEOUT) || 15000;
     await page.evaluate(() => { cueLab.undo(); cueLab.power = 0.62; cueLab.updatePowerUI(); });
     // Space plays the shot after a click on a button, and presses the button
     // for somebody who came to it by keyboard.
-    const guides = () => page.evaluate(() => [cueLab.guidesEnabled, Boolean(cueLab.swing)]), [shown] = await guides();
+    const guides = () => page.evaluate(() => [cueLab.guidesEnabled, Boolean(cueLab.swing) || cueLab.world.inShot]), [shown] = await guides();
     await page.locator('#guideToggle').click();
     await page.keyboard.press('Space');
     assert.deepEqual(await guides(), [!shown, true], 'Space pressed the button that was clicked last');
