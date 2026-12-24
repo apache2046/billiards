@@ -4,9 +4,7 @@
 // calibrated against.  Each block names its source; the tolerances are the
 // scatter of that data, not the model's own noise.
 const assert = require('node:assert/strict');
-global.window = global;
-require('../js/math.js');
-require('../js/physics.js');
+require('./load.js');
 const { PhysicsWorld } = BilliardsPhysics;
 const D = 180 / Math.PI;
 const rms = (list) => Math.sqrt(list.reduce((sum, x) => sum + x * x, 0) / list.length);

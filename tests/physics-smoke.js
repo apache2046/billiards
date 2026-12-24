@@ -1,10 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-global.window = global;
-require('../js/math.js');
-require('../js/physics.js');
-require('../js/renderer.js');
+require('./load.js');
 
 const { PhysicsWorld } = global.BilliardsPhysics;
 

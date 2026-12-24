@@ -5,9 +5,7 @@
 //   node tools/validation-charts.js
 const fs = require('node:fs');
 const path = require('node:path');
-global.window = global;
-require('../js/math.js');
-require('../js/physics.js');
+require('../tests/load.js');
 const { PhysicsWorld } = BilliardsPhysics;
 
 const OUT = path.join(__dirname, '..', 'docs', 'images');
