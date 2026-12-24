@@ -239,10 +239,10 @@
           float along = dot(ao + ab * s, dirs[g]);
           if (along <= 0.0) continue;
           vec3 off = ao + ab * t;
-          off -= dirs[g] * dot(off, dirs[g]);
+          float aside = length(off - dirs[g] * dot(off, dirs[g])), dist = length(vec2(along, aside));
           float reach = sqrt(across2) / (along * radii[g]);
           float ends = smoothstep(-1.0, 1.0, t * reach) * smoothstep(-1.0, 1.0, (1.0 - t) * reach);
-          blocked[g] += ends * capStripOverlap(radii[g], atan(length(off) / along), mix(uCueTip.w, uCueButt.w, s) / along);
+          blocked[g] += ends * capStripOverlap(radii[g], atan(aside, along), asin(min(mix(uCueTip.w, uCueButt.w, s) / dist, 1.0)));
         }
       }
       float lit = 0.0;
@@ -318,6 +318,7 @@
     vec3 surroundings(vec3 p, vec3 r, vec2 pixel, float blur) {
       vec3 hall = hallMirrored(r);
       if (r.y > 0.0) {
+        if (p.y > uLamp.x - 0.02) return hall;   // the fixture's own housing
         float reach = min((uLamp.x - p.y) / max(r.y, 0.04), 6.0);
         vec2 q = onLampPlane(p, r), w = pixel + 0.004 + blur * reach;
         float open = clearsTable(p, r), own = p.y < -0.217 ? 0.0 : panels(q, w);

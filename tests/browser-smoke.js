@@ -346,7 +346,32 @@ const timeout = Number(process.env.CUELAB_TEST_TIMEOUT) || 15000;
     assert.ok(light.corner > 0.7 * light.open && light.corner <= light.open, `bed lighting is not even: ${JSON.stringify(light)}`);
     assert.ok(light.shadow < 0.88 * light.open, `no contact shadow beside the ball: ${JSON.stringify(light)}`);
     assert.ok(light.top > 350 && light.top > 2.5 * light.side, `the black ball does not mirror the canopy: ${JSON.stringify(light)}`);
-    console.log('Browser lighting: even canopy, contact shadow and canopy reflection passed.');
+    // The stick shades the cloth along itself and nowhere else.
+    const shade = await page.evaluate(() => {
+      const app = cueLab, r = app.renderer, gl = r.gl, w = app.world, result = { stray: 0, along: 1 };
+      w.balls.forEach((b) => { b.pocketed = true; b.sinkTarget = null; b.sinkDepth = 1; });
+      r.cameraMode = 'top'; r.zoom = 1; r.updateCamera();
+      for (const [x, z, heading, elevation] of [[-1.007, 0.42, 0.181, 6.7], [0.4, -0.3, 2.6, 4]]) {
+        const direction = { x: Math.cos(heading), z: Math.sin(heading) }, { width, height } = r.canvas, scale = width / r.cssWidth;
+        const [bare, shaded] = [false, true].map((showCue) => {
+          r.lastRenderSignature = null;
+          r.render(w, { showCue, stroke: { ball: { x, z }, direction, elevation, pullback: 0, tipX: 0, tipY: 0 } });
+          const all = new Uint8Array(width * height * 4);
+          gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, all);
+          return all;
+        });
+        for (let px = -1.2; px <= 1.2; px += 0.012) for (let pz = -0.56; pz <= 0.56; pz += 0.012) {
+          const p = r.project({ x: px, y: 0, z: pz }), i = (Math.round(height - p.y * scale) * width + Math.round(p.x * scale)) * 4;
+          const share = (shaded[i] + shaded[i + 1] + shaded[i + 2]) / (bare[i] + bare[i + 1] + bare[i + 2]);
+          const back = -((px - x) * direction.x + (pz - z) * direction.z), aside = Math.abs((px - x) * direction.z - (pz - z) * direction.x);
+          if ((back < 0 ? Math.hypot(back, aside) : aside) > 0.3) result.stray += share < 0.95 ? 1 : 0;
+          else if (back > 0.05 && aside > 0.02 && aside < 0.10) result.along = Math.min(result.along, share);
+        }
+      }
+      return result;
+    });
+    assert.ok(shade.stray === 0 && shade.along < 0.95, `the stick's shadow is not where the stick is: ${JSON.stringify(shade)}`);
+    console.log('Browser lighting: even canopy, contact shadow, stick shadow and canopy reflection passed.');
     // A GPU reset rebuilds the renderer; the chosen cloth must survive it.
     await page.goto(url);
     await page.waitForFunction(() => window.cueLab?.renderer?.lastRenderSignature);

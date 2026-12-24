@@ -94,7 +94,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .line { width: 21px; height: 2px; border-radius: 2px; }
 .cue-line { background: var(--green-bright); box-shadow: 0 0 5px rgba(97,244,199,.6); }
 .object-line { background: var(--gold); }
-.ghost-dot { width: 9px; height: 9px; border: 1px dashed rgba(255,255,255,.8); border-radius: 50%; }
+.ghost-dot { width: 10px; height: 10px; border: 1px solid rgba(225,245,238,.75); border-radius: 50%; background: radial-gradient(circle at 40% 35%, rgba(255,255,255,.05), rgba(225,245,238,.38)); }
 
 .key-hud { position: absolute; z-index: 5; right: 20px; bottom: 18px; display: flex; align-items: center; gap: 13px; padding: 10px 13px; border-radius: 10px; pointer-events: none; transition: opacity .25s ease; }
 .key-hud.dimmed { opacity: .38; }

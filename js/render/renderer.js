@@ -166,7 +166,9 @@
 
     resize() {
       const { canvas } = this;
-      const ratio = Math.max(0.65, Math.min(global.devicePixelRatio || 1, 2) * this.resolutionScale);
+      // At least 1.4 pixels per CSS pixel: thin gold lines and distant balls
+      // look stepped on an ordinary screen even with multisampling.
+      const native = Math.min(global.devicePixelRatio || 1, 2), ratio = Math.max(0.65, (this.softwareRenderer ? native : Math.max(native, 1.4)) * this.resolutionScale);
       const width = Math.max(1, Math.round(canvas.clientWidth * ratio)), height = Math.max(1, Math.round(canvas.clientHeight * ratio));
       if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
       const cssWidth = canvas.clientWidth || width / ratio, cssHeight = canvas.clientHeight || height / ratio;

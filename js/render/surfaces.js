@@ -14,8 +14,8 @@
     layout(location = 2) in vec2 aUV;
     uniform mat4 uModel;
     uniform mat3 uNormalMatrix;
-    out vec3 vPosition;
-    out vec3 vNormal;
+    centroid out vec3 vPosition;
+    centroid out vec3 vNormal;
     out vec2 vUV;
     void main() {
       vec4 world = uModel * vec4(aPosition, 1.0);
@@ -29,8 +29,8 @@
   // All balls in one instanced draw: their poses are in the frame block.
   const BALL_VERTEX = `
     layout(location = 0) in vec3 aPosition;
-    out vec3 vPosition;
-    out vec3 vNormal;
+    centroid out vec3 vPosition;
+    centroid out vec3 vNormal;
     flat out int vBall;
     void main() {
       vec4 ball = uBall[gl_InstanceID];
@@ -46,8 +46,8 @@
   const STREAK_VERTEX = `
     uniform vec4 uFrom;      // where the exposure began
     uniform int uIndex;
-    out vec3 vPosition;
-    out vec3 vNormal;
+    centroid out vec3 vPosition;
+    centroid out vec3 vNormal;
     void main() {
       vec4 ball = uBall[uIndex];
       vec3 path = (ball.xyz - uFrom.xyz) * 2.0, w = normalize(ball.xyz - uCamera.xyz);
@@ -60,8 +60,8 @@
   `;
 
   const BACKDROP_VERTEX = `
-    out vec3 vPosition;
-    out vec3 vNormal;
+    centroid out vec3 vPosition;
+    centroid out vec3 vNormal;
     void main() {
       vPosition = vec3(vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0, 1.0);
       vNormal = vec3(0.0, 0.0, 1.0);
@@ -69,9 +69,11 @@
     }
   `;
 
+  // Centroid sampling: a pixel an edge only grazes would otherwise be shaded
+  // with a position and normal from beyond the triangle, and sparkle.
   const FRAGMENT_HEAD = `
-    in vec3 vPosition;
-    in vec3 vNormal;
+    centroid in vec3 vPosition;
+    centroid in vec3 vNormal;
     uniform vec4 uTint;      // linear albedo, opacity
     uniform vec4 uFinish;    // meaning depends on the material
     uniform bool uCut;
