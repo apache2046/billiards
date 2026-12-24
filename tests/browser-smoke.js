@@ -85,6 +85,22 @@ const timeout = Number(process.env.CUELAB_TEST_TIMEOUT) || 15000;
       return { started, early, struck, follow, locked: locked || software, furthest: software ? 1 : furthest, paused, dropped: !app.world.inShot && !app.swing && app.pullback === 0 };
     });
     assert.ok(arm.started && !arm.early && arm.struck && arm.follow && arm.locked && arm.furthest > 0.05 && arm.paused && arm.dropped, `stroke: ${JSON.stringify(arm)}`);
+    // Dragging back on the cloth charges the stroke, letting go plays it, and
+    // a tap or a second finger never does.
+    const spot = await page.evaluate(() => {
+      const app = cueLab, cue = app.world.getCueBall(), rect = app.glCanvas.getBoundingClientRect(), at = (x, z) => { const p = app.renderer.project({ x, y: cue.radius, z }); return { x: rect.left + p.x, y: rect.top + p.y }; };
+      return { press: at(0.1, 0.02), back: at(-0.25, 0.02) };
+    });
+    await page.mouse.move(spot.press.x, spot.press.y);
+    await page.mouse.down(); await page.mouse.up();
+    assert.equal(await page.evaluate(() => Boolean(cueLab.swing) || cueLab.world.inShot), false, 'a tap on the cloth played a shot');
+    await page.mouse.down();
+    await page.mouse.move(spot.back.x, spot.back.y, { steps: 6 });
+    const charged = await page.evaluate(() => ({ power: cueLab.power, pullback: cueLab.pullback, charging: Boolean(cueLab.drag) }));
+    await page.mouse.up();
+    assert.ok(charged.charging && charged.power > 0.2 && charged.pullback > 0.05, `the drag did not charge: ${JSON.stringify(charged)}`);
+    await page.waitForFunction(() => cueLab.world.inShot);
+    await page.evaluate(() => { cueLab.undo(); cueLab.power = 0.62; cueLab.updatePowerUI(); });
     // Behind the shot: the camera stands on the line of aim and turns with it.
     const view = await page.evaluate(async () => {
       const app = cueLab, r = app.renderer, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

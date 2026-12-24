@@ -3,9 +3,8 @@
 
   const { clamp, smoothstep, lerp } = global.BilliardsMath;
   const App = global.CueLab;
+  const { drawback } = App;
 
-  // How far a stroke of this power draws the stick back, in metres.
-  const drawback = (power) => 0.035 + 0.16 * power;
   const BACK_MS = 230, PAUSE_MS = 55, LEAVE_MS = 460, ADDRESS_MS = 300;
   // Just after impact a stick of 515 g that drove a 170 g ball with e = 0.75
   // still has this share of its speed, and the ball 1.32 times it.
@@ -102,6 +101,5 @@
     }
   }
 
-  App.drawback = drawback;
   App.parts.push(Stroke);
 })(window);

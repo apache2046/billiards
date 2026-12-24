@@ -21,5 +21,7 @@
     BASE_STEP: 1 / 1000,
     SLOW_MOTION_RATES: [1, 1 / 4, 1 / 20, 1 / 50, 1 / 100],
     SLOW_MOTION_LABELS: ['1×', '1/4', '1/20', '1/50', '1/100'],
+    // How far a stroke of this power draws the stick back, in metres.
+    drawback: (power) => 0.035 + 0.16 * power,
   };
 })(window);
