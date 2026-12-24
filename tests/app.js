@@ -40,12 +40,18 @@ const fresh = (mode, rule = {}) => { app.changeMode(mode); frame(); app.rule = {
   }
 }
 {
-  // The black levels the scores: back on its spot, cue ball in the D.
+  // The black levels the scores: back on its spot, even though the cue ball
+  // stopped right there, and the cue ball in the D.
   const world = fresh('snooker'), spots = snookerSpots(world.table), corner = world.table.pockets.find((p) => p.id === 'tr').throat;
   const dx = corner.x - spots.black.x, dz = corner.z - spots.black.z, length = Math.hypot(dx, dz);
   only(app, { black: spots.black, cue: { x: spots.black.x - dx / length * 0.45, z: spots.black.z - dz / length * 0.45 } });
   app.rule = { ...app.rule, snookerExpected: 'black', ballInHand: null, scores: [53, 60], currentPlayer: 0 };
-  playAt(app, spots.black, 0.40, -0.18);
+  const evaluate = app.evaluateRules;
+  let onTheSpot = false;
+  app.evaluateRules = function () { const { pos } = world.getCueBall(); onTheSpot = Math.hypot(pos.x - spots.black.x, pos.z - spots.black.z) < world.params.radius; evaluate.call(this); };
+  playAt(app, spots.black, 0.381, -0.30);
+  delete app.evaluateRules;
+  assert.ok(onTheSpot, 'this shot should leave the cue ball on the black spot');
   assert.deepEqual([app.shotRecord.potted, app.rule.decider, app.rule.ballInHand], [['black'], true, 'd']);
   const black = world.getBall('black').pos, cue = world.getCueBall().pos;
   assert.ok(Math.hypot(black.x - spots.black.x, black.z) < 1e-9, `the black went to x = ${black.x.toFixed(3)}`);
@@ -150,6 +156,9 @@ for (const view of ['perspective', 'top', 'player']) {
   assert.equal(renderer.resolutionScale, 1, 'a 30 Hz display was given a blurred picture');
   start(); run(10, slow);
   assert.ok(renderer.resolutionScale < 0.8 && renderer.resolutionScale > 0.4, `a slow machine draws at ${renderer.resolutionScale}`);
+  start(); run(30, (scale) => 160 * scale * scale);
+  assert.ok(renderer.resolutionScale > 0.5, `nothing can be recognised at ${renderer.resolutionScale}`);
+  start();
   assert.ok(run(600, slow) < 20, 'the picture pulses on a slow machine');
   run(300, () => 1000 / 60);
   assert.equal(renderer.resolutionScale, 1, 'the picture stays blurred after the load has gone');
@@ -166,11 +175,22 @@ for (const view of ['perspective', 'top', 'player']) {
   assert.equal(audio.playing.size, quiet, 'sounds pile up behind a sleeping context');
   context.state = 'running';
   app.setSlowMotionRate(1 / 100, true);
-  app.sound.pocketed(1, {}); app.sound.landed(2, {});
-  const longest = Math.max(...[...audio.playing].filter((node) => !node.loop).map((node) => node.buffer.duration));
-  assert.ok(longest < 1, `a pot in slow motion is one sound of ${longest.toFixed(1)} s`);
+  const sounds = () => [...audio.playing].filter((node) => !node.loop), gains = audio.gains.length;
+  app.sound.pocketed(1, {});
+  app.handlePhysicsEvent({ type: 'landed', ballId: '1', pocketId: 'tr', position: { x: 1.2, z: -0.6 } });
+  assert.equal(sounds().length, 2, 'a ball lands in the pocket without a sound');
+  const longest = () => Math.max(...sounds().map((node) => node.buffer.duration));
+  assert.ok(longest() < 1, `a pot in slow motion is one sound of ${longest().toFixed(1)} s`);
+  app.sound.dropped(1 / 100, {});
+  assert.ok(longest() < 3, `a ball takes ${longest().toFixed(0)} s to reach the floor`);
   app.resetRack();
   assert.equal(audio.playing.size, quiet, 'a new rack still plays the old shot');
+  assert.ok(audio.gains.slice(gains).every((node) => node.gain.value === 0), 'the old shot is cut off, not faded');
+  // Sounds that have ended make room for others.
+  for (let i = 0; i < 120; i += 1) { app.sound.pocketed(1, {}); if (i % 20 === 19) sounds().forEach((node) => node.stop()); }
+  app.sound.pocketed(1, {});
+  assert.equal(sounds().length, 1, 'the table has fallen silent');
+  app.sound.stop();
   app.setSlowMotionRate(1, true);
   app.power = 0.8; app.shoot();
   for (let i = 0; i < 30; i += 1) frame();

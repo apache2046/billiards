@@ -95,7 +95,6 @@
         gain.setTargetAtTime(0, this.context.currentTime, 0.006);
         source.stop(this.context.currentTime + 0.04);
       });
-      this.voices.clear();
       this.roll(0);
     }
 
