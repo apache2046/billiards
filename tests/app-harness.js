@@ -12,6 +12,8 @@ Object.defineProperty(globalThis, 'performance', { value: { now: () => clock }, 
 globalThis.setTimeout = (run, ms = 0) => { timers.push({ id: serial, at: clock + ms, run }); return serial++; };
 globalThis.clearTimeout = (id) => { timers = timers.filter((timer) => timer.id !== id); };
 globalThis.requestAnimationFrame = (run) => { pendingFrame = run; return 1; };
+const stored = new Map();
+Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (name) => stored.get(name) ?? null, setItem: (name, text) => stored.set(name, String(text)) }, configurable: true });
 
 // ---- The page
 const pageListeners = {};
