@@ -134,6 +134,28 @@ for (const mode of ['chineseEight', 'eight', 'snooker']) {
   assert.ok(Math.abs(ball.vel.x + ball.omega.z * ball.radius) < 1e-10);
 }
 
+// A ball that drifts against a cushion while rolling along it, too slowly to
+// press the rubber in, still tells that it got there, and once only; and
+// events of one stroke never silence those of the next.
+{
+  const world = new PhysicsWorld('nine', { silent: true }), [cue, ball] = world.balls, heard = [];
+  world.balls = [cue, ball];
+  world.onEvent((event) => heard.push(event));
+  cue.pos = { x: -1, z: 0 };
+  Object.assign(ball, { pos: { x: 0.4, z: world.table.height / 2 - ball.radius - 0.0002 }, vel: { x: 0.1, z: 0.004 }, omega: { x: 0.004 / ball.radius, y: 0, z: -0.1 / ball.radius }, state: 'rolling' });
+  for (let i = 0; i < 1500; i += 1) world.step(0.001);
+  const touches = heard.filter((event) => event.ballId === ball.id && (event.type === 'railTouch' || event.type === 'cushion'));
+  assert.equal(touches.length, 1, `a ball leaning on the rail was reported ${touches.length} times`);
+  assert.ok(!touches[0].frozen && world.table.cushions.some((segment) => segment.id === touches[0].cushionId));
+
+  heard.length = 0;
+  cue.pos = { x: ball.pos.x - 2 * ball.radius - 0.01, z: ball.pos.z - 0.2 }; ball.pos.z -= 0.2;
+  world.reportCollision({ a: cue, b: ball, closing: 0.1, impulse: 0, nx: 1, ny: 0, nz: 0 }, world.time);
+  world.strike({ direction: { x: 1, z: 0 }, speed: 1, tipX: 0, tipY: 0, elevation: 0 });
+  for (let i = 0; i < 25; i += 1) world.step(0.001);
+  assert.equal(heard.filter((event) => event.type === 'ball-ball').length, 2, 'the last touch of one stroke hid the first of the next');
+}
+
 // Potted balls are shown lying in their pocket: apart from one another,
 // inside the opening, below the slate, and at most four deep.
 for (const mode of ['chineseEight', 'nine', 'snooker']) {

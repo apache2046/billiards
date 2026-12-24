@@ -31,7 +31,7 @@
           this.firstContact = event.aId === 'cue' ? event.bId : event.aId;
           this.firstTouch = event.touchTime;
         }
-      } else if (event.type === 'cushion') {
+      } else if (event.type === 'cushion' || event.type === 'railTouch') {
         // CBSA §9.2 counts cushion contacts made after the cue ball has
         // touched an object ball; §5.1 counts object balls reaching a cushion.
         // A ball frozen to that cushion only counts once it has left it and
@@ -40,7 +40,7 @@
           if (this.firstContact) this.railAfterContact = true;
           if (event.ballId !== 'cue' && !this.railBalls.includes(event.ballId)) this.railBalls.push(event.ballId);
         }
-        if (event.ballId === 'cue') {
+        if (event.ballId === 'cue' && event.type === 'cushion') {
           if (!this.firstContact) this.cueReach = Math.max(this.cueReach, event.position.x);
           // Keep the FIRST cue-ball rail: that is what the prediction's
           // “首库效应” reads and what the English drills compare.
@@ -73,7 +73,7 @@
       before: before.filter((b) => b.id !== 'cue' && !b.pocketed).map(describe),
       after: world.balls.filter((b) => b.id !== 'cue' && !b.pocketed).map(describe),
       // A ball exactly on the head string may be played.
-      illegalKitchen: game.ballInHand === 'kitchen' && Boolean(firstBefore) && firstBefore.pos.x < line - 1e-6 && record.cueReach <= line,
+      illegalKitchen: game.ballInHand === 'kitchen' && !game.mayStay && Boolean(firstBefore) && firstBefore.pos.x < line - 1e-6 && record.cueReach <= line,
       snookered: false, lot: Math.random() < 0.5 ? 0 : 1,
     };
   }
@@ -124,6 +124,14 @@
       place = alongLine(world, ball, foot, 1) || alongLine(world, ball, foot, -1);
     }
     return Boolean(place) && put(world, ball, { x: place.x, z: place.z });
+  }
+
+  // Put several balls back.  Colours whose own spots are free go there first;
+  // then the rest, the dearest first (WPBSA 3.7).
+  function spotBalls(world, spots) {
+    const home = ({ id, spot }) => spot === 'own' && free(world, world.getBall(id), snookerSpots(world.table)[id]);
+    const first = spots.filter(home);
+    [...first, ...spots.filter((item) => !first.includes(item))].forEach(({ id, spot }) => spotBall(world, id, spot));
   }
 
   // Where a cue ball in hand ends up when it is asked to go to `point`:
@@ -185,5 +193,5 @@
     return !from.some((point) => targets.some((target) => seesWhole(world, point, target, isOn)));
   }
 
-  global.BilliardsReferee = { ShotRecord, summarise, spotBall, clampInHand, placeCueInHand, isSnookered };
+  global.BilliardsReferee = { ShotRecord, summarise, spotBall, spotBalls, clampInHand, placeCueInHand, isSnookered };
 })(window);

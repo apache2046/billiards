@@ -163,7 +163,13 @@
       }
     }
 
+    // One bad frame is reported, but does not stop the game.
     frame(time) {
+      try { this.advanceFrame(time); }
+      finally { requestAnimationFrame((next) => this.frame(next)); }
+    }
+
+    advanceFrame(time) {
       const rawDelta = Math.min(0.05, (time - this.lastFrameTime) / 1000 || 0);
       this.lastFrameTime = time;
       this.applyKeyControls(rawDelta);
@@ -203,14 +209,15 @@
       // it for every frame of a moving rack would be wasted work.
       const addressing = !moving && !this.paused && !this.placement && !this.rule.pendingChoice && this.rule.winner == null;
       const stroke = this.stickView(performance.now(), rawDelta, addressing), guides = this.sceneGuides(), cue = this.world.getCueBall();
-      if (addressing && !this.swing && cue && !cue.pocketed) this.renderer.setAddress({ x: cue.pos.x, z: cue.pos.z, direction: this.aimDirection });
+      // Not while the cue ball is in the player's hand: a view that followed it
+      // would carry it away from under the pointer.
+      if (addressing && !this.swing && !this.placementDrag && cue && !cue.pocketed) this.renderer.setAddress({ x: cue.pos.x, z: cue.pos.z, direction: this.aimDirection });
       this.renderer.render(this.world, { showCue: Boolean(stroke), stroke, guides, ghost: guides.ghost, poses: this.blendedPoses() });
       this.drawGuides(time);
       this.sound.roll(moving && !this.paused ? this.world.balls.reduce((sum, b) => sum + (b.pocketed || b.posY > 0 ? 0 : b.vel.x ** 2 + b.vel.z ** 2), 0) * this.slowMotionRate : 0);
       this.updateLiveTelemetry();
       this.updateActionUI();
       this.updateFps(time);
-      requestAnimationFrame((next) => this.frame(next));
     }
 
     // The physics runs on its own fixed step, so a frame usually falls between

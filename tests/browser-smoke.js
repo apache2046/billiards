@@ -101,6 +101,17 @@ const timeout = Number(process.env.CUELAB_TEST_TIMEOUT) || 15000;
     assert.ok(charged.charging && charged.power > 0.2 && charged.pullback > 0.05, `the drag did not charge: ${JSON.stringify(charged)}`);
     await page.waitForFunction(() => cueLab.world.inShot);
     await page.evaluate(() => { cueLab.undo(); cueLab.power = 0.62; cueLab.updatePowerUI(); });
+    // Space plays the shot after a click on a button, and presses the button
+    // for somebody who came to it by keyboard.
+    const guides = () => page.evaluate(() => [cueLab.guidesEnabled, Boolean(cueLab.swing)]), [shown] = await guides();
+    await page.locator('#guideToggle').click();
+    await page.keyboard.press('Space');
+    assert.deepEqual(await guides(), [!shown, true], 'Space pressed the button that was clicked last');
+    await page.evaluate(() => cueLab.undo());
+    await page.locator('#guideToggle').focus();
+    await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Space');
+    assert.deepEqual(await guides(), [shown, false], 'a button cannot be pressed by keyboard');
+    await page.evaluate(() => document.activeElement.blur());
     // Behind the shot: the camera stands on the line of aim and turns with it.
     const view = await page.evaluate(async () => {
       const app = cueLab, r = app.renderer, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

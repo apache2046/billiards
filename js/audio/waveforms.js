@@ -115,20 +115,25 @@
     );
   }
 
-  // A ball going down: a slap against the leather if it arrives with speed,
-  // the fall, a soft landing, and a knock if others lie there already.
+  // A ball going down: a slap against the leather if it arrives with speed;
+  // then, a fall later, a soft landing and a knock if others lie there.
   const BOOT = [[72, 0.045, 1.0], [118, 0.036, 0.8], [176, 0.026, 0.5], [262, 0.016, 0.3]];
-  function pocketDrop({ speed, crowd = 0, fall = 0.17, radius = 0.028575, rate = 48000, random = Math.random }) {
-    const at = Math.round(fall * rate), slap = Math.min(speed, 6);
-    const layers = [
+  function pocketSlap({ speed, rate = 48000, random = Math.random }) {
+    const slap = Math.min(speed, 6);
+    return mix(
       { samples: struck(BOOT, 0.003, 0.2, rate), level: 0.60 * slap },
       { samples: rustle({ low: 250, high: 1500, decay: 0.012, length: 0.06, level: 1, rate, random }), level: 0.55 * slap },
-      { samples: struck(BOOT, 0.005, 0.2, rate), delay: at, level: 0.62 },
-      { samples: rustle({ low: 180, high: 900, decay: 0.03, length: 0.12, level: 1, rate, random }), delay: at, level: 0.55 },
+    );
+  }
+
+  function pocketLanding({ crowd = 0, radius = 0.028575, rate = 48000, random = Math.random }) {
+    const layers = [
+      { samples: struck(BOOT, 0.005, 0.2, rate), level: 0.62 },
+      { samples: rustle({ low: 180, high: 900, decay: 0.03, length: 0.12, level: 1, rate, random }), level: 0.55 },
     ];
     for (let i = 0; i < Math.min(crowd, 3); i += 1) {
       const knock = 1.5 - 0.4 * i;
-      layers.push({ samples: ballClick({ speed: knock, duration: 0.00036 * knock ** -0.2, radius, facing: 0.5, rate }), delay: at + Math.round((0.012 + 0.07 * i + 0.03 * random()) * rate), level: 0.8 });
+      layers.push({ samples: ballClick({ speed: knock, duration: 0.00036 * knock ** -0.2, radius, facing: 0.5, rate }), delay: Math.round((0.012 + 0.07 * i + 0.03 * random()) * rate), level: 0.8 });
     }
     return mix(...layers);
   }
@@ -168,5 +173,5 @@
     return out.subarray(0, length);
   }
 
-  Object.assign(Sound, { dipole, ballClick, cueTock, railThud, pocketDrop, floorDrop, roomImpulse, rollingLoop });
+  Object.assign(Sound, { dipole, ballClick, cueTock, railThud, pocketSlap, pocketLanding, floorDrop, roomImpulse, rollingLoop });
 })(window);

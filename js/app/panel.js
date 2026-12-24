@@ -11,6 +11,7 @@
     kitchen: '开球线后自由球：按住母球拖动摆放，再瞄准击球',
     d: 'D 区内手中球：按住母球拖动摆放，再瞄准击球',
     table: '自由球：按住母球拖到任意位置，再瞄准击球',
+    stay: '可按现有球位直接打，或按住母球拖到开球线后',
   };
 
   // Readouts, toggles and preferences.
@@ -312,7 +313,7 @@
       $('#statusText').textContent = moving ? '观察旋转、碰撞与走位'
         : this.activeDrill ? '实验球位已固定；打一杆后撤销可做对照'
           : this.rule.pendingChoice ? choiceFor(this.rule).waiting
-            : IN_HAND_HINT[this.rule.ballInHand]
+            : IN_HAND_HINT[this.rule.mayStay ? 'stay' : this.rule.ballInHand]
               ?? '移动指针瞄准，向后拖动击球';
       this.updateActionUI(moving);
     }
@@ -342,6 +343,7 @@
         : scratch ? (scratch.type === 'offTable' ? '预测母球会飞出台面，减小力度或降低杆角。' : '预测母球会落袋，试着减小力度或调整杆法。')
         : stroke.raised && stroke.elevation > this.elevation + 1 ? `球杆需要越过库边或后方的球，已自动抬高到 ${Math.round(stroke.elevation)}°${stroke.elevation >= 40 ? '；抬杆弧线含腾空与落地过程' : ''}。`
         : this.effectiveElevation() >= 40 ? '抬杆弧线含腾空与落地过程；起跳幅度尚未按实台标定。'
+        : this.rule.mayStay ? '可直接瞄准击球，也可按住母球拖到开球线后。'
         : this.rule.ballInHand ? '自由球：按住母球拖动摆放，然后瞄准击球。'
         : '已准备好，瞄准后点击击球或按空格。';
       if (feedback.textContent !== message) feedback.textContent = message;

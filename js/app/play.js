@@ -3,7 +3,7 @@
 
   const { V2, clamp, smoothstep } = global.BilliardsMath;
   const { judge, choose, choiceFor, togglePushOut } = global.BilliardsRules;
-  const { ShotRecord, summarise, spotBall, placeCueInHand, isSnookered } = global.BilliardsReferee;
+  const { ShotRecord, summarise, spotBalls, placeCueInHand, isSnookered } = global.BilliardsReferee;
   const { solveStroke } = global.BilliardsStroke;
   const App = global.CueLab;
   const { $ } = App;
@@ -79,7 +79,7 @@
       if (!this.world.strike(options)) { this.undoStack.pop(); return; }
       this.beginFollow(options, address);
       this.prediction = null;
-      this.rule = { ...this.rule, ballInHand: null };
+      this.rule = { ...this.rule, ballInHand: null, mayStay: false };
       $('#statusText').textContent = '观察旋转、碰撞与走位';
     }
 
@@ -100,9 +100,10 @@
           $('#statusText').textContent = `${this.railEffectLabel(event)} · 入 ${event.incidentAngle.toFixed(1)}° → 出 ${event.reboundAngle.toFixed(1)}° · 胶边压缩 ${(event.compression * 1000).toFixed(1)} mm`;
         }
       } else if (event.type === 'pocket') {
-        const crowd = world.balls.filter((ball) => ball.pocketed && ball.pocketId === event.pocketId && ball.id !== event.ballId).length;
-        sound.pocketed(event.speed, crowd, this.slowMotionRate, at);
+        sound.pocketed(event.speed, at);
         this.addEffect(event.position, 'pocket', event.speed);
+      } else if (event.type === 'landed') {
+        sound.landed(world.balls.filter((ball) => ball.pocketed && ball.pocketId === event.pocketId && ball.id !== event.ballId).length, at);
       } else if (event.type === 'offTable') {
         sound.dropped(this.slowMotionRate, at);
         const ball = world.getBall(event.ballId);
@@ -145,8 +146,12 @@
       }
       const before = this.undoStack.at(-1), shot = summarise(record, this.world, before.world.balls, before.rule);
       let verdict = judge(before.rule, shot);
-      verdict.spots.forEach(({ id, spot }) => spotBall(this.world, id, spot));
-      if (cueGone) {
+      // A cue ball that is to be played from hand is out of the way while the
+      // others go back to their spots.
+      const fromHand = cueGone || verdict.lift;
+      if (fromHand) this.world.getCueBall().pocketed = true;
+      spotBalls(this.world, verdict.spots);
+      if (fromHand) {
         if (this.world.mode === 'practice') this.world.respotCue();
         else placeCueInHand(this.world, verdict.game.ballInHand || 'table');
       }

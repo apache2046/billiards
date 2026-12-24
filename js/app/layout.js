@@ -42,7 +42,7 @@
         // drill branch, never scoring or passing the turn.
         this.clearDrillSelection();
         // A hand-made layout is practice, not a rack.
-        this.rule = createPractice(this.world.mode);
+        this.rule = createPractice(this.world.mode, this.world.balls.filter((ball) => !ball.pocketed && ball.id !== 'cue'));
         this.shotRecord = new ShotRecord();
         this.updateAllUI();
         this.schedulePrediction(true);
@@ -155,7 +155,10 @@
       const ball = drag.ball;
       const point = this.renderer.screenToTable(event.clientX, event.clientY, ball.radius);
       if (!point) return;
-      const t = this.world.table, R = ball.radius;
+      const t = this.world.table, R = ball.radius, givesUpPlace = drag.inHand && this.rule.mayStay;
+      // A cue ball that may stay is not lifted by a slip of the hand: only
+      // once it is really taken behind the line.
+      if (givesUpPlace && point.x > t.cueStart + R) return;
       drag.overPocket = ball.id !== 'cue'
         ? t.pockets.find((p) => Math.hypot(point.x - p.x, point.z - p.z) < 0.075) || null
         : null;
@@ -163,7 +166,10 @@
       const { x, z } = clampInHand(this.world, drag.inHand ? this.rule.ballInHand : 'table', point);
       const clear = this.world.balls.every((other) => other === ball || other.pocketed
         || Math.hypot(other.pos.x - x, other.pos.z - z) > R + other.radius + 0.0004);
-      if (clear) { ball.pos.x = x; ball.pos.z = z; }
+      if (clear) {
+        ball.pos.x = x; ball.pos.z = z;
+        if (givesUpPlace) { this.rule = { ...this.rule, mayStay: false }; this.updateMotionUI(false); }
+      }
       ball.vel.x = 0; ball.vel.z = 0;
       ball.omega = { x: 0, y: 0, z: 0 };
       ball.state = 'stationary';
@@ -232,6 +238,7 @@
     // The table is about to change under the player: drop the stroke and any
     // gesture in progress.
     abandonShot() {
+      this.sound.stop();
       this.cancelSwing();
       this.cancelActiveDrags();
     }
@@ -283,6 +290,8 @@
     }
 
     undo() {
+      // In mid-swing there is nothing to take back but the swing itself.
+      if (this.swing) { this.cancelSwing(); this.toast('已收杆'); return; }
       // Restoring the pre-strike snapshot is atomic, so undo can also abort
       // an active shot. Clear gestures and queued shot events with it.
       const snapshot = this.undoStack.pop();

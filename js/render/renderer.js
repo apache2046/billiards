@@ -47,7 +47,7 @@
 
       Object.assign(this, {
         table: null, tableTheme: 'club', ballStyle: 'tv',
-        cameraMode: 'perspective', zoom: 1, orbit: null, address: null, pose: null, shown: null, turn: null,
+        cameraMode: 'perspective', zoom: 1, orbit: null, address: null, pose: null, shown: null, turn: null, pace: null, quality: { trial: null, settled: false, calm: 0, patience: 20 },
         viewProjection: Mat4.identity(), cameraPosition: { x: 0, y: 2.2, z: 2.1 },
         cssWidth: 1, cssHeight: 1, devicePixelRatio: 1, lastRenderSignature: null,
       });
@@ -179,19 +179,32 @@
     }
 
     // A machine that cannot keep up gets fewer pixels rather than fewer
-    // frames.  Judged over a run of consecutive frames, so a single stall (or
-    // a page waking up) changes nothing; it never climbs back by itself, which
-    // would only make the picture pulse.
+    // frames, judged over 45 consecutive frames so that a single stall changes
+    // nothing.  If fewer pixels buy no time (a display held at 30 Hz, a busy
+    // processor), the sharp picture returns at once and stays.  If the trouble
+    // passes, it returns step by step after a quarter of a minute, or up to two
+    // minutes if it had to go again before: the picture must not pulse.
     keepPace() {
-      const now = performance.now(), pace = this.pace || { last: now, slow: 0, frames: 0 };
-      const gap = now - pace.last;
-      if (gap > 0 && gap < 250) { pace.frames += 1; if (gap > 26) pace.slow += 1; }
+      const now = performance.now(), pace = this.pace || { last: now, slow: 0, frames: 0, time: 0 }, gap = now - pace.last;
       pace.last = now;
-      if (pace.frames >= 45) {
-        if (pace.slow > 30 && !this.softwareRenderer && this.resolutionScale > 0.55) this.resolutionScale *= 0.82;
-        pace.frames = pace.slow = 0;
-      }
+      if (gap > 0 && gap < 250) { pace.frames += 1; pace.time += gap; if (gap > 26) pace.slow += 1; }
       this.pace = pace;
+      if (pace.frames < 45) return;
+      const { quality } = this, average = pace.time / pace.frames, struggling = pace.slow > 30, before = quality.trial;
+      pace.frames = pace.slow = pace.time = 0;
+      quality.trial = null;
+      if (before && average > 0.9 * before.average) { this.resolutionScale = before.scale; quality.settled = true; }
+      if (quality.settled || this.softwareRenderer) return;
+      if (struggling) {
+        if (quality.calm < 0) quality.patience = Math.min(160, quality.patience * 2);
+        quality.calm = 0;
+        if (this.resolutionScale <= 0.55) return;
+        quality.trial = { average, scale: this.resolutionScale };
+        this.resolutionScale *= 0.8;
+      } else if (this.resolutionScale < 1 && (quality.calm += 1) >= quality.patience) {
+        quality.calm = -4;   // on probation: too much shows at once
+        this.resolutionScale = Math.min(1, this.resolutionScale / 0.8);
+      }
     }
 
     // ---- A frame
@@ -409,6 +422,7 @@
       const dy = far.y - near.y;
       if (Math.abs(dy) < 1e-8) return null;
       const t = (height - near.y) / dy;
+      if (t < 0) return null;   // above the horizon: the plane lies behind the eye
       return { x: near.x + (far.x - near.x) * t, z: near.z + (far.z - near.z) * t };
     }
 

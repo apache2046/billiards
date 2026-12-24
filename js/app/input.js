@@ -186,14 +186,18 @@
       $('#trayClear').addEventListener('click', () => this.clearTableToTray());
       $('#ballSkin').addEventListener('change', (event) => this.setBallSkin(event.target.value));
 
+      // Space presses a control only for somebody who reached it by keyboard.
+      // After a mouse click it plays the shot: left on 撤销 it would otherwise
+      // take back a second one.  (Sliders keep their arrow keys either way.)
+      let reachedByMouse = false;
+      document.addEventListener('pointerdown', () => { reachedByMouse = true; }, true);
       window.addEventListener('keydown', (event) => {
-        // Preserve native Space activation for focused controls. On the
-        // table, Space remains the primary action; sliders keep arrow keys.
+        if (event.key === 'Tab') reachedByMouse = false;
         const active = document.activeElement;
         const typing = active && (active.tagName === 'TEXTAREA' || active.isContentEditable
           || (active.tagName === 'INPUT' && !/^(range|checkbox|radio|button)$/.test(active.type)));
         if (typing) return;
-        if (event.code === 'Space' && active?.matches('button, input, select')) return;
+        if (event.code === 'Space' && !reachedByMouse && active?.matches('button, input, select')) return;
         this.shiftHeld = event.shiftKey;
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         if ($('#helpDialog').open) return; // the dialog owns the keyboard (Esc closes it natively)
@@ -221,6 +225,7 @@
         this.shiftHeld = event.shiftKey;
         this.keys.delete(event.key.toLowerCase());
       });
+      document.addEventListener('visibilitychange', () => { if (document.hidden) this.sound.roll(0); });
       window.addEventListener('blur', () => { this.keys.clear(); this.shiftHeld = false; });
       window.addEventListener('resize', () => this.schedulePrediction(true));
     }

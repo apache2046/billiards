@@ -14,7 +14,7 @@
 
   // Plays the impacts the physics reports, where they happen.
   class SoundEngine {
-    constructor() { this.enabled = true; this.context = null; this.voices = 0; }
+    constructor() { this.enabled = true; this.context = null; this.voices = new Map(); }
 
     ensure() {
       if (!this.enabled) return null;
@@ -66,7 +66,9 @@
     // at: { pan: -1..1, gain } from the listener's point of view.
     play(make, { pan = 0, gain = 1 } = {}) {
       const context = this.ensure();
-      if (!context || this.voices >= MOST_VOICES) return;
+      // Until the first click the browser holds the context, and its clock
+      // stands still: whatever starts now would all sound at once later.
+      if (context?.state !== 'running' || this.voices.size >= MOST_VOICES) return;
       const samples = make(context.sampleRate);
       let peak = 0;
       for (const v of samples) peak = Math.max(peak, Math.abs(v));
@@ -81,9 +83,20 @@
         panner.pan.value = clamp(pan, -0.85, 0.85);
         level.connect(panner); panner.connect(this.dry);
       } else level.connect(this.dry);
-      this.voices += 1;
-      source.onended = () => { this.voices -= 1; };
+      this.voices.set(source, level.gain);
+      source.onended = () => this.voices.delete(source);
       source.start();
+    }
+
+    // The scene these sounds belonged to is gone.  Faded out: cut off, they
+    // would click.
+    stop() {
+      this.voices.forEach((gain, source) => {
+        gain.setTargetAtTime(0, this.context.currentTime, 0.006);
+        source.stop(this.context.currentTime + 0.04);
+      });
+      this.voices.clear();
+      this.roll(0);
     }
 
     ballHit(a, b, speed, restitution, at) {
@@ -98,9 +111,13 @@
       if (speed > 0.03) this.play((rate) => Sound.railThud({ speed, contactTime, rate }), at);
     }
 
-    pocketed(speed, crowd, slow, at) { this.play((rate) => Sound.pocketDrop({ speed, crowd, fall: 0.17 / slow, rate }), at); }
+    pocketed(speed, at) { if (speed > 0.05) this.play((rate) => Sound.pocketSlap({ speed, rate }), at); }
 
-    dropped(slow, at) { this.play((rate) => Sound.floorDrop({ fall: 0.42 / slow, rate }), at); }
+    // `crowd`: how many balls it lands on.
+    landed(crowd, at) { this.play((rate) => Sound.pocketLanding({ crowd, rate }), at); }
+
+    // Nothing follows a ball past the rail, so its fall is only guessed at.
+    dropped(slow, at) { this.play((rate) => Sound.floorDrop({ fall: 0.42 / Math.max(slow, 0.25), rate }), at); }
 
     // Called every frame with the summed squared speed of the rolling balls.
     roll(energy) {
@@ -108,7 +125,7 @@
       const level = this.enabled ? 0.030 * clamp(energy / 6, 0, 1) ** 0.6 : 0;
       if (Math.abs(level - (this.rollLevel || 0)) < 1e-5) return;
       this.rollLevel = level;
-      this.rolling.gain.setTargetAtTime(level, this.context.currentTime, 0.06);
+      this.rolling.gain.setTargetAtTime(level, this.context.currentTime, level ? 0.06 : 0.01);
     }
   }
 

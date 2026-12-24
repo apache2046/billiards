@@ -18,10 +18,12 @@
   const isEight = (mode) => mode === 'chineseEight' || mode === 'eight';
 
   // ballInHand: null, 'kitchen' (behind the head string), 'table' or 'd'.
+  // mayStay: the cue ball in hand may also be played where it lies, until
+  // somebody moves it (WPA, after a foul on the break).
   function createGame(mode) {
     return {
       mode, currentPlayer: 0, scores: [0, 0], winner: null,
-      ballInHand: isPool(mode) ? 'kitchen' : mode === 'snooker' ? 'd' : null,
+      ballInHand: isPool(mode) ? 'kitchen' : mode === 'snooker' ? 'd' : null, mayStay: false,
       // A decision somebody owes before the next stroke; see choiceFor().
       pendingChoice: null,
       // Pool
@@ -32,12 +34,14 @@
     };
   }
 
-  // A layout set up by hand is practice: nobody owes a break and the cue ball
-  // stays where it was put.
-  function createPractice(mode) {
-    return { ...createGame(mode), breakShot: false, ballInHand: null };
+  // A layout set up by hand is practice: nobody owes a break, the cue ball
+  // stays where it was put, and any ball may be missing.
+  function createPractice(mode, balls = []) {
+    return { ...createGame(mode), breakShot: false, ballInHand: null, snookerExpected: balls.length ? nextBallOn(balls) : 'red' };
   }
 
+  // judge() answers { game, spots, lift, message }: the next state, balls to
+  // put back, whether a cue ball still on the table must be taken into hand.
   // What a stroke did, as the laws need it:
   //   first      the ball struck first, or null
   //   potted, offTable   object balls, in order
@@ -49,7 +53,15 @@
   //   snookered  the incoming player cannot see the ball on (snooker)
   //   lot        who won the toss for a re-spotted black
   function judge(previous, shot) {
-    const game = { ...previous, scores: [...previous.scores], groups: [...previous.groups], fouls: [...previous.fouls], ballInHand: null, pendingChoice: null };
+    const verdict = judgeByGame(previous, shot), { ballInHand, mayStay } = verdict.game;
+    return { ...verdict, lift: (ballInHand === 'd' || ballInHand === 'kitchen') && !mayStay };
+  }
+
+  function judgeByGame(previous, shot) {
+    // Nothing but the cue ball on the table is practice of cushions and
+    // position: there is nothing to rule on.
+    if (!shot.before.length) return { game: { ...previous, ballInHand: null, mayStay: false }, spots: [], message: '' };
+    const game = { ...previous, scores: [...previous.scores], groups: [...previous.groups], fouls: [...previous.fouls], ballInHand: null, mayStay: false, pendingChoice: null };
     if (isEight(game.mode)) return judgeEight(game, shot);
     if (game.mode === 'nine') return judgeNine(game, shot);
     if (game.mode === 'snooker') return judgeSnooker(game, shot);
@@ -90,12 +102,14 @@
       if (eightDown || eightOff) spots.push({ id: '8', spot: 'foot' });
       const spotted = spots.length ? '，8 号球已放回置球点' : '';
       if (foul) {
-        // §5.3/§5.5: ball in hand behind the head string.
+        // §5.3/§5.5: ball in hand behind the head string.  WPA also lets a cue
+        // ball that is still on the table be played where it lies.
         game.currentPlayer = other; game.ballInHand = 'kitchen';
-        return { game, spots, message: `开球犯规（${reasons.join('、')}），${P(other)} 开球线后自由球${spotted}` };
+        game.mayStay = !chinese && !shot.cuePotted && !shot.cueOff;
+        return { game, spots, message: `开球犯规（${reasons.join('、')}），${P(other)} ${game.mayStay ? '可按现有球位打，或把母球拿到开球线后' : '开球线后自由球'}${spotted}` };
       }
       if (!potted.length && shot.railBalls.length < 4) {
-        if (game.breakWarning === me) {
+        if (chinese && game.breakWarning === me) {
           game.winner = other;
           return { game, spots, message: `${P(me)} 再次开球不合法，判负本局` };
         }
@@ -198,6 +212,8 @@
     game.freeBall = false;
     const legalFirst = first && (isOn(first) || stand);
     const counts = (ball) => (stand && ball.id === stand.id) || (on === 'color' ? ball.id === first?.id : isOn(ball));
+    // Which makes it worth the ball on in a foul as well.
+    const worth = (ball) => (stand && ball.id === stand.id ? VALUES[on] : ball.value);
     let foul = shot.cuePotted || shot.cueOff || shot.offTable.length > 0 || !legalFirst || potted.some((ball) => !counts(ball));
     const colours = [...potted, ...shot.offTable].filter((ball) => ball.value > 1);
     const clearing = !shot.before.some((ball) => ball.value === 1) && on !== 'color';
@@ -207,7 +223,7 @@
     const spots = () => colours.filter((ball) => !stays(ball)).sort((a, b) => b.value - a.value).map((ball) => ({ id: ball.id, spot: 'own' }));
 
     if (foul) {
-      const penalty = Math.max(4, on === 'color' ? 0 : VALUES[on], first?.value || 0, ...potted.map((ball) => ball.value), ...shot.offTable.map((ball) => ball.value));
+      const penalty = Math.max(4, on === 'color' ? 0 : VALUES[on], first ? worth(first) : 0, ...potted.map(worth), ...shot.offTable.map(worth));
       game.scores[other] += penalty;
       const back = spots(), table = shot.after.concat(colours);
       const message = `犯规，${P(other)} 获得 ${penalty} 分`;
@@ -228,10 +244,11 @@
       game.snookerExpected = on === 'color' || on === 'red' ? nextBallOn(shot.after) : on;
       return { game, spots: [], message: '' };
     }
+    const left = shot.after.concat(colours.filter((ball) => !stays(ball)));
     if (on === 'black' && onPotted) return finishFrame(game, shot, [], `${P(me)} 打进黑球`);
-    if (on === 'red') game.snookerExpected = 'color';
-    else if (on === 'color') game.snookerExpected = nextBallOn(shot.after.concat(colours));
-    else if (onPotted) game.snookerExpected = COLOURS[COLOURS.indexOf(on) + 1];
+    if (!left.length) return finishFrame(game, shot, [], `${P(me)} 清台`);
+    if (on === 'red' && left.some((ball) => ball.value > 1)) game.snookerExpected = 'color';
+    else if (on === 'red' || on === 'color' || onPotted) game.snookerExpected = nextBallOn(left);
     return { game, spots: spots(), message: `${P(me)} 得 ${points} 分 · 下一目标：${BALL_NAMES[game.snookerExpected]}` };
   }
 
@@ -256,7 +273,7 @@
     if (pending.kind === 'illegalBreak') {
       const breaker = P(pending.breaker);
       return { title: '非法开球', text: `${breaker} 开球后没有进球，碰库的目标球不足 4 颗。请 ${chooser} 选择：`, waiting: `非法开球 · 等待 ${chooser} 选择`,
-        options: [['rebreak-self', `${chooser} 重新开球`], ['rebreak-breaker', `${breaker} 再开一次`], ['accept', `${chooser} 自由球接着打`]] };
+        options: [['rebreak-self', `${chooser} 重新开球`], ['rebreak-breaker', `${breaker} 再开一次`], ['accept', `${chooser} ${game.mode === 'chineseEight' ? '自由球接着打' : '按现有球位接着打'}`]] };
     }
     if (pending.kind === 'pushOut') {
       return { title: '推球', text: `${P(pending.shooter)} 推球完成。请 ${chooser} 选择：`, waiting: `推球 · 等待 ${chooser} 选择`,
@@ -272,14 +289,15 @@
     if (!pending || !choiceFor(previous).options.some(([id]) => id === option)) return null;
     const game = { ...previous, pendingChoice: null };
     if (pending.kind === 'illegalBreak') {
+      const chinese = previous.mode === 'chineseEight';
       if (option === 'accept') {
-        // CBSA §5.2: the opponent may accept the table, ball in hand.
-        game.currentPlayer = pending.chooser; game.ballInHand = 'table';
-        return { game, rerack: false, message: `${P(pending.chooser)} 接受台面，获得自由球` };
+        // CBSA §5.2 gives ball in hand with the table; WPA takes it as it lies.
+        game.currentPlayer = pending.chooser; game.ballInHand = chinese ? 'table' : null;
+        return { game, rerack: false, message: `${P(pending.chooser)} 接受台面${chinese ? '，获得自由球' : ''}` };
       }
       const again = option === 'rebreak-breaker', breaker = again ? pending.breaker : pending.chooser;
       const fresh = { ...createGame(previous.mode), scores: [...previous.scores], currentPlayer: breaker, breakWarning: again ? breaker : null };
-      return { game: fresh, rerack: true, message: again ? `重新摆球，${P(breaker)} 再次开球（再犯判负）` : `重新摆球，由 ${P(breaker)} 开球` };
+      return { game: fresh, rerack: true, message: again ? `重新摆球，${P(breaker)} 再次开球${chinese ? '（再犯判负）' : ''}` : `重新摆球，由 ${P(breaker)} 开球` };
     }
     const giver = pending.kind === 'pushOut' ? pending.shooter : pending.offender;
     game.currentPlayer = option === 'take' ? pending.chooser : giver;
@@ -296,6 +314,7 @@
   // One line of what the player at the table has to do.
   function hint(game, balls) {
     if (game.winner != null) return `本局已结束 · ${P(game.winner)} 获胜`;
+    if (!balls.length) return '台面上只有母球：自由练习，不作判罚';
     if (isEight(game.mode)) {
       if (game.groups[0]) return `P1 ${GROUPS[game.groups[0]]} · P2 ${GROUPS[game.groups[1]]}`;
       if (game.breakShot) return '开球：至少进 1 球或 4 颗目标球碰库';

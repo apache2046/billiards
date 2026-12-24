@@ -3,7 +3,7 @@
 // The sounds are computed from the impacts; check that they behave like them.
 const assert = require('node:assert/strict');
 require('./load.js');
-const { ballClick, cueTock, railThud, pocketDrop, floorDrop, roomImpulse, rollingLoop } = BilliardsSound;
+const { ballClick, cueTock, railThud, pocketSlap, pocketLanding, floorDrop, roomImpulse, rollingLoop } = BilliardsSound;
 const { hertzContact, PhysicsWorld } = BilliardsPhysics;
 
 const rate = 48000;
@@ -47,12 +47,12 @@ const click = (speed) => ballClick({ speed, duration: hertzContact(a, b, 0.95).d
   const [high, middle, low] = [ball, tip, rail].map(centroid);
   assert.ok(high > middle && middle > 2 * low && low < 500, `ball ${high.toFixed(0)}, tip ${middle.toFixed(0)}, rail ${low.toFixed(0)} Hz`);
   assert.ok(centroid(cueTock({ speed: 3, tip: 'hard', rate, random })) > centroid(cueTock({ speed: 3, tip: 'soft', rate, random })), 'a hard tip must sound brighter');
-  // A landing in the pocket comes after the fall, and others down there knock.
-  const drop = pocketDrop({ speed: 1, rate, random }), full = pocketDrop({ speed: 1, crowd: 2, rate, random }), landing = Math.round(0.17 * rate);
-  assert.ok(energy(drop, landing, landing + 4800) > 3 * energy(drop, landing - 2400, landing), 'no landing in the pocket');
-  const treble = (samples) => { let sum = 0; for (let i = landing + 2; i < landing + 7200; i += 1) sum += ((samples[i] || 0) - 2 * (samples[i - 1] || 0) + (samples[i - 2] || 0)) ** 2; return sum; };
-  assert.ok(treble(full) > 4 * treble(drop), 'balls in the pocket do not knock');
-  for (const samples of [ball, tip, rail, drop, full, floorDrop({ rate, random }), cueTock({ speed: 2, miscue: true, rate, random }), railThud({ speed: 0.05, contactTime: 0.03, rate, random })]) {
+  // A slap for a ball that arrives with speed, and others down there knock.
+  assert.ok(peak(pocketSlap({ speed: 4, rate, random })) > 5 * peak(pocketSlap({ speed: 0.4, rate, random })), 'every ball slaps the pocket alike');
+  const landing = pocketLanding({ rate, random }), full = pocketLanding({ crowd: 2, rate, random });
+  const treble = (samples) => samples.reduce((sum, v, i) => sum + (v - 2 * (samples[i - 1] || 0) + (samples[i - 2] || 0)) ** 2, 0);
+  assert.ok(treble(full) > 4 * treble(landing), 'balls in the pocket do not knock');
+  for (const samples of [ball, tip, rail, landing, full, pocketSlap({ speed: 1, rate, random }), floorDrop({ rate, random }), cueTock({ speed: 2, miscue: true, rate, random }), railThud({ speed: 0.05, contactTime: 0.03, rate, random })]) {
     assert.ok(samples.every(Number.isFinite) && peak(samples) > 0, 'a silent or broken sound');
   }
 }

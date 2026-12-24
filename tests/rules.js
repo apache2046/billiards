@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 require('./load.js');
 const { createGame, createPractice, judge, choose, choiceFor, togglePushOut, hint } = BilliardsRules;
-const { ShotRecord, summarise, spotBall, clampInHand, placeCueInHand, isSnookered } = BilliardsReferee;
+const { ShotRecord, summarise, spotBall, spotBalls, clampInHand, placeCueInHand, isSnookered } = BilliardsReferee;
 const { PhysicsWorld, snookerSpots } = BilliardsPhysics;
 
 const ball = (number) => ({ id: String(number), number, kind: number > 8 ? 'stripe' : 'solid', value: 0 });
@@ -41,6 +41,19 @@ const grouped = (mode = 'chineseEight') => ({ ...open(mode), groups: ['solid', '
   const again = choose(r.game, 'rebreak-breaker');
   assert.ok(again.rerack && again.game.currentPlayer === 0 && again.game.breakWarning === 0);
   assert.equal(play(again.game, shot(full, { first: 1, railBalls: ['1'] })).game.winner, 1);
+}
+{
+  // WPA: an illegal break may be accepted as the balls lie, and breaking
+  // badly again costs nothing but another choice.
+  const weak = shot(full, { first: 1, railBalls: ['1', '2'] }), taken = choose(play(createGame('eight'), weak).game, 'accept').game;
+  assert.deepEqual([taken.currentPlayer, taken.ballInHand], [1, null]);
+  const again = choose(play(createGame('eight'), weak).game, 'rebreak-breaker').game, second = play(again, weak).game;
+  assert.deepEqual([second.winner, second.pendingChoice?.kind], [null, 'illegalBreak']);
+  // Fouling on the break: CBSA lifts the cue ball behind the line, WPA lets
+  // it be played where it lies.
+  const foul = shot(full, { first: null, railAfterContact: false });
+  const cbsa = play(createGame('chineseEight'), foul), wpa = play(createGame('eight'), foul), scratch = play(createGame('eight'), { ...foul, cuePotted: true });
+  assert.deepEqual([cbsa, wpa, scratch].map((r) => [r.lift, r.game.mayStay]), [[true, false], [false, true], [true, false]]);
 }
 {
   // An open table: CBSA wants the group struck first, WPA any legal pot.
@@ -149,11 +162,15 @@ const on = (snookerExpected, extra = {}) => ({ ...createGame('snooker'), ballInH
   // A free ball stands in for the ball on, at its value, and comes back.
   const table = [...reds(3), ...colours];
   let r = play(on('red'), shot(table, { first: null, snookered: true }));
-  assert.equal(r.game.freeBall, true); assert.match(hint(choose(r.game, 'take').game, []), /自由球/);
+  assert.equal(r.game.freeBall, true); assert.match(hint(choose(r.game, 'take').game, table), /自由球/);
   assert.equal(choose(r.game, 'return').game.freeBall, false, 'the offender gets no free ball');
   const free = choose(r.game, 'take').game;
   r = play(free, shot(table, { first: 'black', potted: ['black', 'red1'] }));
   assert.deepEqual([r.game.scores[1], r.game.snookerExpected, r.spots, r.game.freeBall], [4 + 2, 'color', [{ id: 'black', spot: 'own' }], false]);
+  // It is worth the ball on in a foul too: going in off a "red" costs four.
+  assert.equal(play(on('red', { freeBall: true }), shot(table, { first: 'black', cuePotted: true })).game.scores[1], 4);
+  assert.equal(play(on('blue', { freeBall: true }), shot(colours, { first: 'black', cuePotted: true })).game.scores[1], 5);
+  assert.equal(play(on('red', { freeBall: true }), shot(table, { first: 'black', potted: ['pink'] })).game.scores[1], 6, 'another colour keeps its own value');
   r = play(on('yellow', { freeBall: true }), shot(colours, { first: 'pink', potted: ['pink'] }));
   assert.deepEqual([r.game.scores[0], r.game.snookerExpected, r.spots], [2, 'yellow', [{ id: 'pink', spot: 'own' }]]);
 }
@@ -165,6 +182,20 @@ const on = (snookerExpected, extra = {}) => ({ ...createGame('snooker'), ballInH
   assert.deepEqual([r.game.winner, r.game.decider, r.game.currentPlayer, r.game.ballInHand, r.spots], [null, true, 1, 'd', [{ id: 'black', spot: 'own' }]]);
   assert.equal(play(r.game, shot(black, { first: null })).game.winner, 0, 'a foul on the re-spotted black loses the frame');
   assert.equal(play(on('black', { scores: [60, 50] }), shot(black, { first: null })).game.winner, 0, 'the first foul on the last black ends the frame');
+  assert.equal(r.lift, true, 'the re-spotted black is played from the D');
+  // The cue ball alone on the table is practice, whatever becomes of it.
+  for (const mode of ['chineseEight', 'eight', 'nine', 'snooker']) {
+    for (const cuePotted of [false, true]) {
+      const { game, lift } = play(createPractice(mode, []), shot([], { first: null, cuePotted, railAfterContact: false }));
+      assert.deepEqual([game.currentPlayer, game.scores, game.fouls, game.pendingChoice, game.winner, lift], [0, [0, 0], [0, 0], null, null, false], `${mode}: a stroke on the empty table was judged`);
+    }
+  }
+  // A layout set up by hand may lack any ball: the next one there is on.
+  const some = ['yellow', 'blue'].map(colour);
+  assert.equal(createPractice('snooker', some).snookerExpected, 'yellow');
+  r = play(createPractice('snooker', some), shot(some, { first: 'yellow', potted: ['yellow'] }));
+  assert.equal(r.game.snookerExpected, 'blue');
+  assert.equal(play(r.game, shot([colour('blue')], { first: 'blue', potted: ['blue'] })).game.winner, 0, 'an empty table ends the frame');
 }
 
 // ---- The referee on a real table
@@ -178,6 +209,16 @@ const on = (snookerExpected, extra = {}) => ({ ...createGame('snooker'), ballInH
   Object.assign(w.getBall('red2').pos, spots.yellow);
   assert.ok(spotBall(w, 'yellow', 'own'));
   assert.deepEqual(w.getBall('yellow').pos, spots.blue, 'then the highest free spot');
+}
+{
+  // Two colours to spot: one whose own spot is free goes there before a
+  // dearer one may take that spot (WPBSA 3.7).
+  const w = new PhysicsWorld('snooker', { silent: true }), spots = snookerSpots(w.table), R = w.params.radius;
+  w.balls.forEach((b) => { if (b.value === 1 && b.id !== 'red1') b.pocketed = true; });
+  w.getBall('red1').pos = { ...spots.black }; w.getBall('pink').pocketed = true; w.getBall('black').pocketed = true;
+  spotBalls(w, [{ id: 'black', spot: 'own' }, { id: 'pink', spot: 'own' }]);
+  assert.deepEqual(w.getBall('pink').pos, spots.pink, 'the pink lost its own free spot to the black');
+  assert.ok(w.getBall('black').pos.x > spots.black.x + 2 * R - 1e-9 && w.getBall('black').pos.z === 0);
 }
 for (const mode of ['chineseEight', 'nine']) {
   const w = new PhysicsWorld(mode, { silent: true }), id = mode === 'nine' ? '9' : '8', R = w.params.radius;
@@ -223,6 +264,10 @@ for (const mode of ['chineseEight', 'nine']) {
   assert.equal(judgeAt(line - 0.1, [rail(line - 0.3), contact]), true, 'off a side rail that is itself behind the line');
   assert.equal(judgeAt(line - 0.1, [rail(1.2), contact]), false);
   assert.equal(judgeAt(line, [contact]), false); assert.equal(judgeAt(line + 0.1, [contact]), false);
+  // A ball that only leans on a cushion has reached it all the same.
+  const quiet = new ShotRecord();
+  [contact, { type: 'railTouch', ballId: '3', cushionId: 'right', position: { x: 1, z: 0 } }].forEach((e) => quiet.observe(e));
+  assert.deepEqual([quiet.railAfterContact, quiet.railBalls], [true, ['3']]);
   // Contacts may be reported out of order: the first to begin counts.
   const record = new ShotRecord();
   record.observe({ ...contact, bId: '5', touchTime: 2 }); record.observe(contact);

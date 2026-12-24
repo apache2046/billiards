@@ -173,11 +173,11 @@
 
     // What the shot has to remember about cushions between contacts.
     observeRails(ball) {
-      if (ball.frozenRails) {
+      if (ball.frozenRails || ball.leaning) {
         // More than 3 mm off a cushion is leaving it.
-        const still = this.railsTouching(ball, 0.003);
-        ball.frozenRails = ball.frozenRails.filter((id) => still.includes(id));
-        if (!ball.frozenRails.length) ball.frozenRails = null;
+        const still = this.railsTouching(ball, 0.003), kept = (ball.frozenRails || []).filter((id) => still.includes(id));
+        ball.frozenRails = kept.length ? kept : null;
+        if (!still.includes(ball.leaning)) ball.leaning = null;
       }
       // Observe real separation between consecutive contacts. A spin ratio
       // alone is not evidence of rail absorption or a return to the rail.

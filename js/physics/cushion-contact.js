@@ -33,6 +33,7 @@
           ball.pos.x += c.nx * c.depth;
           ball.pos.z += c.nz * c.depth;
         }
+        this.reportLeaning(ball, deepest(contacts).id);
         return;
       }
       // Rewind to the true first-touch point, keeping ~10 µm of engagement so
@@ -97,6 +98,14 @@
     restsOnCushion(ball, contacts) {
       const { depth, nx, nz } = deepest(contacts);
       return depth < 2e-5 && Math.abs(ball.vel.x * nx + ball.vel.z * nz) < 0.006;
+    }
+
+    // It never pressed the rubber in, so there is no rebound to report, but it
+    // has reached a cushion and the rules count that (CBSA §9.2).
+    reportLeaning(ball, cushionId) {
+      if (ball.leaning === cushionId) return;
+      ball.leaning = cushionId;
+      this.emit({ type: 'railTouch', ballId: ball.id, cushionId, frozen: Boolean(ball.frozenRails?.includes(cushionId)), position: { ...ball.pos } });
     }
 
     // Ids of the cushion pieces within `slack` of the ball's surface.

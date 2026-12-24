@@ -61,7 +61,8 @@
       ctx.strokeStyle = 'rgba(236, 201, 109, .9)'; ctx.lineWidth = 1.4; ctx.setLineDash([4, 3]);
       ctx.beginPath(); ctx.arc(centre.x, centre.y, radius, 0, Math.PI * 2); ctx.stroke();
       ctx.restore();
-      this.tag(ctx, { x: cue.pos.x, y: cue.radius, z: cue.pos.z }, radius + 13, { kitchen: '线后自由球', d: 'D 区手中球' }[this.rule.ballInHand] || '自由球');
+      this.tag(ctx, { x: cue.pos.x, y: cue.radius, z: cue.pos.z }, radius + 13,
+        this.rule.mayStay ? '原地打，或拖到线后' : { kitchen: '线后自由球', d: 'D 区手中球' }[this.rule.ballInHand] || '自由球');
     }
 
     gridLines({ lines, dots }) {
@@ -132,7 +133,10 @@
       ctx.save(); ctx.font = '600 11px ui-monospace, monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const width = ctx.measureText(label).width + 14;
       ctx.fillStyle = 'rgba(8, 16, 15, .78)';
-      ctx.beginPath(); ctx.roundRect(p.x - width / 2, p.y - lift - 9, width, 18, 5); ctx.fill();
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(p.x - width / 2, p.y - lift - 9, width, 18, 5);
+      else ctx.rect(p.x - width / 2, p.y - lift - 9, width, 18);
+      ctx.fill();
       ctx.fillStyle = '#e4f7ef'; ctx.fillText(label, p.x, p.y - lift + 0.5);
       ctx.restore();
     }

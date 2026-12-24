@@ -119,8 +119,10 @@
     strike(options) {
       const cue = this.getCueBall();
       if (!cue || cue.pocketed || this.isMoving()) return false;
+      this.collisionCooldown.clear();
       for (const ball of this.balls) {
         ball.railTravel = null;
+        ball.leaning = null;
         // A ball resting against a cushion has not been "driven to" it until
         // it leaves and comes back; its contacts with it are marked frozen.
         const touching = ball.pocketed ? [] : this.railsTouching(ball, 0.0005);

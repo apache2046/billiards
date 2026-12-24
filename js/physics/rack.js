@@ -55,6 +55,7 @@
       // Cushions the ball was frozen to when the stroke began, until it
       // leaves them (CBSA §13.2, WPA §2.7).
       frozenRails: null,
+      leaning: null,
       lastSpeed: 0,
       offTable: false,
     };

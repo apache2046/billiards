@@ -37,6 +37,7 @@
       if (ball.sinkDepth >= 0.22) {
         ball.posY = -0.22;
         ball.vel = { x: 0, z: 0 }; ball.velY = 0;
+        this.emit({ type: 'landed', ballId: ball.id, pocketId: ball.pocketId, position: { ...ball.pos } });
       }
     }
 
